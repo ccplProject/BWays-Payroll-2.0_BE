@@ -7,6 +7,8 @@ import { AuthModule } from './auth/auth.module';
 import { PublicModule } from './public/public.module';
 import { CommonModule } from './libs/Common/common.module';
 import { CommonMethodsModule } from './modules/CommonMethods/common-methods.module';
+import { MaterialRequisitionModule } from './modules/Transaction/MaterialRequisition/material-requisition.module';
+import { ReportLinkModule } from './modules/Config/ReportLink/report-link.module';
 import { ToolsModule } from './tools/tools.module';
 
 import {
@@ -102,7 +104,9 @@ import { CompanyContextMiddleware } from './database/company-context.middleware'
     CommonMethodsModule,
     AuthModule,
     PublicModule,
-    ToolsModule
+    ToolsModule,
+    MaterialRequisitionModule,
+    ReportLinkModule
   ],
 
   controllers: [AppController],
