@@ -346,11 +346,21 @@ export class CommonService {
             let reportMenus: any[] = [];
             try {
                 const rawMenus = await this.dataSource.query(`
-                    SELECT DISTINCT MENU_KEY, MENU_CAPTION, MENU_NAV_PAGE
+                    SELECT DISTINCT
+                        MENU_KEY,
+                        MENU_CAPTION,
+                        ISNULL(IS_MENU_SOURCE, 0) AS IS_MENU_SOURCE,
+                        CASE
+                            WHEN ISNULL(IS_MENU_SOURCE, 0) = 1 THEN ISNULL(NG_MENU_NAV_PAGE, MENU_NAV_PAGE)
+                            ELSE MENU_NAV_PAGE
+                        END AS MENU_NAV_PAGE,
+                        NG_MENU_NAV_PAGE
                     FROM USRMENUS
-                    WHERE MODULE_NO = ${moduleNo} 
-                      AND MENU_NAV_PAGE IS NOT NULL 
-                      AND MENU_NAV_PAGE LIKE '%Rpt%'
+                    WHERE MODULE_NO = ${moduleNo}
+                      AND (
+                        (MENU_NAV_PAGE IS NOT NULL AND MENU_NAV_PAGE LIKE '%Rpt%')
+                        OR (ISNULL(IS_MENU_SOURCE, 0) = 1 AND (NG_MENU_NAV_PAGE LIKE '%report%' OR MENU_NAV_PAGE LIKE '%report%'))
+                      )
                       AND MENU_CAPTION NOT IN ('Reports', 'Report', 'Employee on Hold / Suspended')
                     ORDER BY MENU_CAPTION
                 `);
@@ -725,6 +735,72 @@ export class CommonService {
                 };
                 details = {
                     missouts: missoutList
+                };
+
+            } else if (moduleNo === 45) {
+                // === Module 45: Material Requisition ===
+                const reqStats = await this.dataSource.query(`
+                    SELECT
+                        COUNT(*) AS totalRequisitions,
+                        SUM(CASE WHEN STATUS_CODE = 21 THEN 1 ELSE 0 END) AS pendingHod,
+                        SUM(CASE WHEN STATUS_CODE = 22 THEN 1 ELSE 0 END) AS pendingHr,
+                        SUM(CASE WHEN STATUS_CODE = 23 THEN 1 ELSE 0 END) AS pendingMgmt,
+                        SUM(CASE WHEN STATUS_CODE IN (21, 22, 23) THEN 1 ELSE 0 END) AS pendingTotal,
+                        SUM(CASE WHEN STATUS_CODE = 0 THEN 1 ELSE 0 END) AS approvedCount,
+                        SUM(CASE WHEN STATUS_CODE = 11 THEN 1 ELSE 0 END) AS rejectedCount
+                    FROM TRNMATERIALREQH
+                    WHERE STATUS_CODE <> 1
+                `);
+
+                const topMaterials = await this.dataSource.query(`
+                    SELECT TOP 6
+                        D.MATERIAL_NAME AS name,
+                        COUNT(*) AS reqCount,
+                        SUM(ISNULL(D.QTY, 0)) AS totalQty
+                    FROM TRNMATERIALREQD D
+                    INNER JOIN TRNMATERIALREQH H ON D.REQ_NO = H.REQ_NO
+                    WHERE H.STATUS_CODE <> 1
+                    GROUP BY D.MATERIAL_NAME
+                    ORDER BY totalQty DESC
+                `);
+
+                const recentRequisitions = await this.dataSource.query(`
+                    SELECT TOP 10
+                        H.REQ_NO,
+                        H.TRAN_DATE,
+                        H.EMP_NO,
+                        ISNULL(E.NAME, '') AS EMP_NAME,
+                        H.STATUS_CODE,
+                        (SELECT TOP 1 D.MATERIAL_NAME FROM TRNMATERIALREQD D WHERE D.REQ_NO = H.REQ_NO ORDER BY D.SR_NO) AS MATERIAL_NAME,
+                        (SELECT SUM(ISNULL(D.QTY, 0)) FROM TRNMATERIALREQD D WHERE D.REQ_NO = H.REQ_NO) AS TOTAL_QTY
+                    FROM TRNMATERIALREQH H
+                    LEFT JOIN MSTEMPLOYEE E ON H.EMP_NO = E.EMP_NO
+                    WHERE H.STATUS_CODE <> 1
+                    ORDER BY H.REQ_NO DESC
+                `);
+
+                const s = reqStats?.[0] || {};
+                kpis = {
+                    totalRequisitions: Number(s.totalRequisitions || 0),
+                    pendingHod: Number(s.pendingHod || 0),
+                    pendingHr: Number(s.pendingHr || 0),
+                    pendingMgmt: Number(s.pendingMgmt || 0),
+                    pendingTotal: Number(s.pendingTotal || 0),
+                    approvedCount: Number(s.approvedCount || 0),
+                    rejectedCount: Number(s.rejectedCount || 0)
+                };
+                charts = {
+                    statusDistribution: [
+                        { label: 'Pending HOD', count: kpis.pendingHod },
+                        { label: 'Pending HR', count: kpis.pendingHr },
+                        { label: 'Pending Mgmt', count: kpis.pendingMgmt },
+                        { label: 'Approved', count: kpis.approvedCount },
+                        { label: 'Rejected', count: kpis.rejectedCount }
+                    ],
+                    topMaterials: topMaterials || []
+                };
+                details = {
+                    recentRequisitions: recentRequisitions || []
                 };
 
             } else {
