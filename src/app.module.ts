@@ -9,6 +9,7 @@ import { CommonModule } from './libs/Common/common.module';
 import { CommonMethodsModule } from './modules/CommonMethods/common-methods.module';
 import { MaterialRequisitionModule } from './modules/Transaction/MaterialRequisition/material-requisition.module';
 import { ReportLinkModule } from './modules/Config/ReportLink/report-link.module';
+import { MobileAppModule } from './modules/MobileApp/mobile-app.module';
 import { ToolsModule } from './tools/tools.module';
 
 import {
@@ -106,7 +107,8 @@ import { CompanyContextMiddleware } from './database/company-context.middleware'
     PublicModule,
     ToolsModule,
     MaterialRequisitionModule,
-    ReportLinkModule
+    ReportLinkModule,
+    MobileAppModule
   ],
 
   controllers: [AppController],
