@@ -60,7 +60,7 @@ export const __WHATSAPP_CONFIG: any = [
 ];
 
 //*-------------- report 
-export const __CREXPORT: string = "crexport.v2.exe";
+export const __CREXPORT: string = "crexport.v3.exe";
 
 //-------------- AI Config 
 export const __AI_API_LOGSHEET: string = "http://192.168.1.207:8000/extract/";
