@@ -5,6 +5,7 @@ import { TRNMATERIALREQH } from '../../../Entity/TRNMATERIALREQH.entity';
 import { TRNMATERIALREQD } from '../../../Entity/TRNMATERIALREQD.entity';
 import { TRNMATERIALREQAPPROVAL } from '../../../Entity/TRNMATERIALREQAPPROVAL.entity';
 import { TRNMATERIALREQH_CONST } from '../../../TableClasses/Pay/TRNMATERIALREQH';
+import { buildNotificationInsertSql } from '../../MobileApp/mobile-app-db.helper';
 
 export interface MaterialReqItemDto {
     MATERIAL_NAME: string;
@@ -53,6 +54,187 @@ export class MaterialRequisitionService {
     private formatSysDate(date = new Date()): string {
         const pad = (n: number) => n.toString().padStart(2, '0');
         return date.getFullYear().toString() + pad(date.getMonth() + 1) + pad(date.getDate());
+    }
+
+    // ─── Notifications (NOTIFICATION table, user-wise via [TO] = EMP_NO) ─────────
+    // Approvers come from CNFREPORTH/D (REPORT_CODE 450001): SR_NO = level, AC_CODE = designation.
+    // Every active employee holding a mapped designation is notified for that level.
+    private static readonly APPROVAL_REPORT_CODE = 450001;
+    private static readonly NOTIF_TYPE = 'REQUISITION';
+    private static readonly ROUTE_APPLICANT = '/pages/requisition';
+    private static readonly ROUTE_APPROVER = '/pages/requisition?tab=approval';
+
+    private async getApproverEmpNos(level: number): Promise<string[]> {
+        const rows = await this.dataSource.query(
+            `SELECT DISTINCT E.EMP_NO
+             FROM MSTEMPLOYEE E
+             INNER JOIN CNFREPORTD D ON D.AC_CODE = E.DESIGNATION_CODE AND D.STATUS_CODE = 0
+             INNER JOIN CNFREPORTH H ON H.REPORT_CODE = D.REPORT_CODE AND H.CODE = D.CODE AND H.STATUS_CODE = 0
+             WHERE H.REPORT_CODE = @0 AND H.SR_NO = @1 AND E.STATUS_CODE = 0`,
+            [MaterialRequisitionService.APPROVAL_REPORT_CODE, Number(level)],
+        );
+        return (rows || []).map((r: any) => String(r.EMP_NO).trim()).filter(Boolean);
+    }
+
+    private async getLevelName(level: number): Promise<string> {
+        const fallback: Record<number, string> = { 1: 'HOD', 2: 'HR', 3: 'Management' };
+        try {
+            const rows = await this.dataSource.query(
+                `SELECT TOP 1 NAME FROM CNFREPORTH WHERE REPORT_CODE = @0 AND SR_NO = @1 AND STATUS_CODE = 0`,
+                [MaterialRequisitionService.APPROVAL_REPORT_CODE, Number(level)],
+            );
+            return (rows?.[0]?.NAME || '').toString().trim() || fallback[level] || `Level ${level}`;
+        } catch {
+            return fallback[level] || `Level ${level}`;
+        }
+    }
+
+    private async getEmpName(empNo: number | string): Promise<string> {
+        try {
+            const rows = await this.dataSource.query(
+                `SELECT TOP 1 NAME FROM MSTEMPLOYEE WHERE EMP_NO = @0`,
+                [Number(empNo)],
+            );
+            return (rows?.[0]?.NAME || '').toString().trim();
+        } catch {
+            return '';
+        }
+    }
+
+    /** Close every still-unread notification of this requisition (someone already acted on it). */
+    private async closeRequisitionNotifications(reqNo: string) {
+        await this.dataSource.query(
+            `UPDATE NOTIFICATION SET STATUS_CODE = 1
+             WHERE NOTIF_TYPE = @0 AND REF_TRAN_NO = @1 AND STATUS_CODE = 0`,
+            [MaterialRequisitionService.NOTIF_TYPE, String(reqNo)],
+        );
+    }
+
+    private async insertNotification(p: { from: string; to: string; reqNo: string; routeUrl: string; title: string; message: string; sysLogin: string }) {
+        await this.dataSource.query(
+            buildNotificationInsertSql({
+                notifType: MaterialRequisitionService.NOTIF_TYPE,
+                from: p.from,
+                to: p.to,
+                isBroadcast: 0,
+                refTranNo: p.reqNo,
+                routeUrl: p.routeUrl,
+                title: p.title,
+                message: p.message,
+                sysDateTime: this.formatSysDateTime(),
+                sysLogin: (p.sysLogin || 'SYSTEM').substring(0, 10),
+            }),
+        );
+    }
+
+    /** Ask every approver of `level` to act (skips the applicant). Inserts run one by one (ID = MAX+1). */
+    private async notifyApprovers(level: number, reqNo: string, applicantEmpNo: string, applicantName: string, sysLogin: string) {
+        const levelName = await this.getLevelName(level);
+        const approvers = (await this.getApproverEmpNos(level)).filter(e => e !== applicantEmpNo);
+        const who = applicantName ? `${applicantName} (${applicantEmpNo})` : applicantEmpNo;
+        for (const to of approvers) {
+            try {
+                await this.insertNotification({
+                    from: applicantEmpNo,
+                    to,
+                    reqNo,
+                    routeUrl: MaterialRequisitionService.ROUTE_APPROVER,
+                    title: 'Requisition Approval Pending',
+                    message: `Material requisition #${reqNo} by ${who} is waiting for your ${levelName} approval.`,
+                    sysLogin,
+                });
+            } catch (e: any) {
+                console.error(`[Requisition] Notification to ${to} for #${reqNo} failed:`, e?.message);
+            }
+        }
+    }
+
+    private async notifyOnSubmit(reqNo: string, applicantEmpNo: string, statusCode: number, sysLogin: string) {
+        try {
+            const applicantName = await this.getEmpName(applicantEmpNo);
+            if (statusCode === TRNMATERIALREQH_CONST.STATUS_APPROVED) {
+                // No approval configured: approved straight away
+                await this.insertNotification({
+                    from: 'HRMS',
+                    to: applicantEmpNo,
+                    reqNo,
+                    routeUrl: MaterialRequisitionService.ROUTE_APPLICANT,
+                    title: 'Requisition Approved',
+                    message: `Your material requisition #${reqNo} has been approved.`,
+                    sysLogin,
+                });
+                return;
+            }
+
+            const firstLevelName = await this.getLevelName(1);
+            // FROM = 'HRMS' (not the applicant) so the app does not hide it as "own request"
+            await this.insertNotification({
+                from: 'HRMS',
+                to: applicantEmpNo,
+                reqNo,
+                routeUrl: MaterialRequisitionService.ROUTE_APPLICANT,
+                title: 'Requisition Submitted',
+                message: `Your material requisition #${reqNo} has been submitted and is pending ${firstLevelName} approval.`,
+                sysLogin,
+            });
+            await this.notifyApprovers(1, reqNo, applicantEmpNo, applicantName, sysLogin);
+        } catch (e: any) {
+            console.error(`[Requisition] Submit notifications for #${reqNo} failed:`, e?.message);
+        }
+    }
+
+    private async notifyOnAction(
+        reqNo: string,
+        applicantEmpNo: string,
+        actedLevel: number,
+        nextStatus: number,
+        actorEmpNo: string,
+        remark: string,
+        sysLogin: string,
+    ) {
+        try {
+            await this.closeRequisitionNotifications(reqNo);
+
+            const actedLevelName = await this.getLevelName(actedLevel);
+            const actorName = actorEmpNo ? await this.getEmpName(actorEmpNo) : '';
+            const by = actorName || actorEmpNo || actedLevelName;
+            const remarkText = remark ? ` Remark: ${remark}` : '';
+            const from = actorEmpNo || 'HRMS';
+
+            if (nextStatus === TRNMATERIALREQH_CONST.STATUS_REJECTED) {
+                await this.insertNotification({
+                    from, to: applicantEmpNo, reqNo, sysLogin,
+                    routeUrl: MaterialRequisitionService.ROUTE_APPLICANT,
+                    title: 'Requisition Rejected',
+                    message: `Your material requisition #${reqNo} was rejected by ${by} (${actedLevelName}).${remarkText}`,
+                });
+                return;
+            }
+
+            if (nextStatus === TRNMATERIALREQH_CONST.STATUS_APPROVED) {
+                await this.insertNotification({
+                    from, to: applicantEmpNo, reqNo, sysLogin,
+                    routeUrl: MaterialRequisitionService.ROUTE_APPLICANT,
+                    title: 'Requisition Approved',
+                    message: `Your material requisition #${reqNo} has been finally approved by ${by} (${actedLevelName}).${remarkText}`,
+                });
+                return;
+            }
+
+            // Intermediate approval: tell the applicant, then ask the next level
+            const nextLevel = nextStatus - 20; // 22 -> 2 (HR), 23 -> 3 (Management)
+            const nextLevelName = await this.getLevelName(nextLevel);
+            await this.insertNotification({
+                from, to: applicantEmpNo, reqNo, sysLogin,
+                routeUrl: MaterialRequisitionService.ROUTE_APPLICANT,
+                title: `Requisition Approved by ${actedLevelName}`,
+                message: `Your material requisition #${reqNo} was approved by ${by} (${actedLevelName}) and is now pending ${nextLevelName} approval.${remarkText}`,
+            });
+            const applicantName = await this.getEmpName(applicantEmpNo);
+            await this.notifyApprovers(nextLevel, reqNo, applicantEmpNo, applicantName, sysLogin);
+        } catch (e: any) {
+            console.error(`[Requisition] Action notifications for #${reqNo} failed:`, e?.message);
+        }
     }
 
     async getConfig(
@@ -159,6 +341,16 @@ export class MaterialRequisitionService {
 
             await queryRunner.manager.save(TRNMATERIALREQD, detailEntities);
             await queryRunner.commitTransaction();
+
+            // Notify only for a new requisition (an edit stays at the same pending level)
+            if (!isEdit) {
+                await this.notifyOnSubmit(
+                    String(savedHeader.REQ_NO),
+                    String(savedHeader.EMP_NO),
+                    Number(savedHeader.STATUS_CODE),
+                    userLogin,
+                );
+            }
 
             return {
                 REQ_NO: savedHeader.REQ_NO,
@@ -378,6 +570,16 @@ export class MaterialRequisitionService {
 
             await queryRunner.commitTransaction();
 
+            await this.notifyOnAction(
+                reqNo,
+                String(header.EMP_NO),
+                approvalLevel,
+                nextStatus,
+                dto.EMP_NO ? String(dto.EMP_NO) : '',
+                (dto.REMARK || '').trim(),
+                userLogin,
+            );
+
             return {
                 REQ_NO: reqNo,
                 STATUS_CODE: nextStatus,
@@ -417,6 +619,13 @@ export class MaterialRequisitionService {
             );
 
             await queryRunner.commitTransaction();
+
+            try {
+                await this.closeRequisitionNotifications(String(reqNo));
+            } catch (e: any) {
+                console.error(`[Requisition] Closing notifications for #${reqNo} failed:`, e?.message);
+            }
+
             return { REQ_NO: reqNo, STATUS_CODE: TRNMATERIALREQH_CONST.STATUS_DELETED, message: 'Requisition deleted.' };
         } catch (err) {
             await queryRunner.rollbackTransaction();
