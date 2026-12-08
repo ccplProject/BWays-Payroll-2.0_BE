@@ -31,7 +31,7 @@ export class MobileAppService {
         private readonly jwtService: JwtService,
         private readonly materialReqService: MaterialRequisitionService,
         private readonly reportLinkService: ReportLinkService,
-    ) {}
+    ) { }
 
     private async getActiveUserDs(uniqueKeyOverride?: string | null): Promise<DataSource> {
         const key = uniqueKeyOverride || getCompanyUnique();
@@ -296,14 +296,14 @@ export class MobileAppService {
                         UPDATE MSTEMPLOYEE SET LOGIN_PASSWORD = '${encryptedNew}'
                         WHERE (LTRIM(RTRIM(CAST(EMP_NO AS VARCHAR(50)))) = '${empNo}' OR LTRIM(RTRIM(CAST(USER_ID AS VARCHAR(50)))) = '${empNo}')
                     `);
-                } catch {}
+                } catch { }
             }
 
             try {
                 const userDs = await this.getActiveUserDs();
                 const targetUserId = escapeSql(emp.USER_ID || emp.EMP_NO);
                 await userDs.query(`UPDATE USERS SET PASSWORD = '${encryptedNew}' WHERE USER_ID = '${targetUserId}'`);
-            } catch {}
+            } catch { }
 
             try {
                 const notifSql = buildNotificationInsertSql({
@@ -317,7 +317,7 @@ export class MobileAppService {
                     sysLogin: changeUser,
                 });
                 await this.dataSource.query(notifSql);
-            } catch {}
+            } catch { }
 
             return { STATUS_CODE_: 0, MESSAGE: 'Password changed successfully!' };
         } catch (err: any) {
@@ -346,9 +346,18 @@ export class MobileAppService {
         ]);
     }
 
+    unwrapSqlNationalLiteral(value: any) {
+        if (typeof value !== 'string') return value;
+        const trimmed = value.trim();
+        const match = trimmed.match(/^N'(.*)'$/s);
+        return match ? match[1].replace(/''/g, "'") : value;
+    }
+
     async getSpData(data: any) {
         const spName = data?.SPname || data?.name;
-        return await executeSpWithPositionalParams(this.dataSource, spName, data?.params || [], !!data?.multiflag);
+        const rawParams = Array.isArray(data?.params) ? data.params : [];
+        const params = rawParams.map(this.unwrapSqlNationalLiteral);
+        return await executeSpWithPositionalParams(this.dataSource, spName, params, !!data?.multiflag);
     }
 
     async appMenus(data: any) {
@@ -627,7 +636,7 @@ export class MobileAppService {
                 sysDateTime,
                 sysLogin: approverEmp,
             }));
-        } catch {}
+        } catch { }
 
         return true;
     }
@@ -1184,7 +1193,7 @@ export class MobileAppService {
                     VALUES ('${empNo}', '${token}', '${deviceType}', '${deviceId}', GETDATE());
                 END
             `);
-        } catch {}
+        } catch { }
         return { success: true };
     }
 
@@ -1213,7 +1222,7 @@ export class MobileAppService {
                     sysDateTime,
                     sysLogin: from,
                 }));
-            } catch {}
+            } catch { }
         }
         return { success: true };
     }
@@ -1247,7 +1256,7 @@ export class MobileAppService {
             const target = path.join(uploadDir, newName);
             if (f.path && f.path !== target) {
                 fs.copyFileSync(f.path, target);
-                try { fs.unlinkSync(f.path); } catch {}
+                try { fs.unlinkSync(f.path); } catch { }
             }
             saved.push({ filename: newName, path: `/uploads/${newName}` });
         }
