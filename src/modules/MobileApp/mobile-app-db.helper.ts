@@ -122,6 +122,12 @@ export async function buildInsertSql(ds: DataSource, tableName: string, data: Re
             values.push(`N'${escapeSql(raw)}'`);
         } else if (dtype === 'bit') {
             values.push(raw === true || raw === 1 || raw === '1' ? '1' : '0');
+        } else if (typeof raw === 'bigint') {
+            values.push(raw.toString());
+        } else if (typeof raw === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(raw)) {
+            // Keep numeric strings as-is: Number() would round 18-digit bigint keys
+            // (e.g. TRAN_NO 102627107110000021 -> ...020) and cause duplicate-key errors.
+            values.push(raw.trim());
         } else {
             const num = Number(raw);
             values.push(Number.isNaN(num) ? `N'${escapeSql(raw)}'` : String(num));
