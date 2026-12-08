@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -12,6 +12,8 @@ import {
     SaveMaterialReqDto,
 } from '../Transaction/MaterialRequisition/material-requisition.service';
 import { ReportLinkService } from '../Config/ReportLink/report-link.service';
+import { FcmService } from '../../libs/Fcm/fcm.service';
+import { LeaveAttachmentService } from './leave-attachment.service';
 import {
     buildInsertSql,
     buildNotificationInsertSql,
@@ -31,6 +33,8 @@ export class MobileAppService {
         private readonly jwtService: JwtService,
         private readonly materialReqService: MaterialRequisitionService,
         private readonly reportLinkService: ReportLinkService,
+        private readonly fcm: FcmService,
+        private readonly leaveAttach: LeaveAttachmentService,
     ) { }
 
     private async getActiveUserDs(uniqueKeyOverride?: string | null): Promise<DataSource> {
@@ -317,6 +321,11 @@ export class MobileAppService {
                     sysLogin: changeUser,
                 });
                 await this.dataSource.query(notifSql);
+                void this.fcm.pushForNotification({
+                    to: empNo, notifType: 'SECURITY', routeUrl: '/pages/profile',
+                    title: 'Password Updated Successfully',
+                    message: 'Your account password has been changed successfully.',
+                });
             } catch { }
 
             return { STATUS_CODE_: 0, MESSAGE: 'Password changed successfully!' };
@@ -625,25 +634,40 @@ export class MobileAppService {
             const approverEmp = (_TRNLEAVEAPPROVAL?.[0]?.EMP_NO || _TRNEMPLEAVEH?.SYSCHNG_LOGIN || 'HR').toString().trim();
             const isApproved = status == 0 || status == 22;
             const statusText = isApproved ? 'approved' : 'rejected';
-            await this.dataSource.query(buildNotificationInsertSql({
+            const leaveNotif = {
                 notifType: 'LEAVE',
-                from: approverEmp,
-                to: applicantEmp,
                 refTranNo: String(_TRNEMPLEAVEH?.TRAN_NO || ''),
                 routeUrl: '/pages/leave-application-status',
                 title: `Leave Application ${isApproved ? 'Approved' : 'Rejected'}`,
                 message: `Your leave application (Ref #${_TRNEMPLEAVEH?.TRAN_NO}) has been ${statusText}.`,
+            };
+            await this.dataSource.query(buildNotificationInsertSql({
+                ...leaveNotif,
+                from: approverEmp,
+                to: applicantEmp,
                 sysDateTime,
                 sysLogin: approverEmp,
             }));
+            void this.fcm.pushForNotification({ ...leaveNotif, to: applicantEmp });
         } catch { }
 
         return true;
     }
 
-    async leaveApp(data: any) {
+    async leaveApp(data: any, file?: Express.Multer.File) {
         const queryArray: string[] = [];
         const { TRNEMPLEAVEH, TRNEMPLEAVEI = [], TRNLEAVEAPPROVAL = [] } = data || {};
+        if (!TRNEMPLEAVEH) throw new BadRequestException('Leave details are missing.');
+
+        await this.assertNoOverlappingLeave(TRNEMPLEAVEH);
+
+        // Attachment is mandatory only for leave types listed in CNFREPORTD (REPORT_CODE 250001).
+        if (file) this.leaveAttach.validate(file);
+        const attachRequired = await this.leaveAttach.isAttachmentRequired(TRNEMPLEAVEH.LEAVE_TYPE);
+        if (attachRequired && !file) {
+            const existing = TRNEMPLEAVEH.TRAN_NO ? await this.leaveAttach.hasAttachment(TRNEMPLEAVEH.TRAN_NO) : false;
+            if (!existing) throw new BadRequestException('An attachment is required for this leave type.');
+        }
         const sysDate: any[] = await this.dataSource.query(`EXEC Get_SYSDATETIME`);
         const sysDateTime = sysDate?.[0]?.[''] || formatSysDateTime();
 
@@ -707,8 +731,136 @@ export class MobileAppService {
             if (sql) queryArray.push(sql);
         }
 
-        await executeQueryBatch(this.dataSource, queryArray);
-        return true;
+        let writtenPath: string | undefined;
+        if (file) {
+            const prepared = await this.leaveAttach.prepare(tranNo, file, sysDateTime, sysLogin);
+            writtenPath = prepared.absPath;
+            queryArray.push(...prepared.sql);
+        }
+
+        try {
+            await executeQueryBatch(this.dataSource, queryArray);
+        } catch (err) {
+            this.leaveAttach.removeWritten(writtenPath);
+            throw err;
+        }
+        return { success: true, TRAN_NO: tranNo };
+    }
+
+    /**
+     * Blocks a second leave for days that already have a pending (21/22/23) or approved (0) leave
+     * of the same employee. Rejected / deleted leaves do not block. On edit, the leave itself is ignored.
+     */
+    private async assertNoOverlappingLeave(h: any) {
+        const empNo = String(h?.EMP_NO ?? '').trim();
+        const from = String(h?.FROM_DATE ?? '').trim();
+        const to = String(h?.TO_DATE ?? '').trim() || from;
+        if (!/^\d+$/.test(empNo) || !/^\d{8}$/.test(from) || !/^\d{8}$/.test(to)) {
+            throw new BadRequestException('Employee and leave dates are required.');
+        }
+        if (to < from) throw new BadRequestException('To Date cannot be before From Date.');
+
+        const ownTranNo = String(h?.TRAN_NO ?? '').trim();
+        const rows: any[] = await this.dataSource.query(
+            `SELECT TOP 1 CONVERT(VARCHAR(30), TRAN_NO) AS TRAN_NO, FROM_DATE, TO_DATE, STATUS_CODE
+               FROM TRNEMPLEAVEH
+              WHERE EMP_NO = @0
+                AND LTRIM(RTRIM(STATUS_CODE)) IN ('0', '21', '22', '23')
+                AND FROM_DATE <= @2
+                AND ISNULL(NULLIF(TO_DATE, ''), FROM_DATE) >= @1
+                AND (@3 = '' OR CONVERT(VARCHAR(30), TRAN_NO) <> @3)
+              ORDER BY FROM_DATE`,
+            [Number(empNo), from, to, /^\d+$/.test(ownTranNo) ? ownTranNo : ''],
+        );
+        const hit = rows?.[0];
+        if (!hit) return;
+
+        const fmt = (d: any) => {
+            const v = String(d || '');
+            return /^\d{8}$/.test(v) ? `${v.slice(6, 8)}-${v.slice(4, 6)}-${v.slice(0, 4)}` : v;
+        };
+        const state = String(hit.STATUS_CODE).trim() === '0' ? 'approved' : 'pending';
+        const range = hit.FROM_DATE === hit.TO_DATE || !hit.TO_DATE
+            ? fmt(hit.FROM_DATE)
+            : `${fmt(hit.FROM_DATE)} to ${fmt(hit.TO_DATE)}`;
+        throw new BadRequestException(
+            `You already have a ${state} leave for ${range} (Ref #${hit.TRAN_NO}). Leave dates cannot overlap.`,
+        );
+    }
+
+    async getLeaveAttachmentRequired() {
+        return this.leaveAttach.getRequiredLeaveTypes();
+    }
+
+    async getLeaveAttachment(tranNo: string) {
+        return this.leaveAttach.getMeta(tranNo);
+    }
+
+    async getLeaveAttachmentFile(tranNo: string) {
+        return this.leaveAttach.getFile(tranNo);
+    }
+
+    /**
+     * Approve / reject a pending leave from the app. Updates TRNEMPLEAVEH, TRNEMPLEAVEI and
+     * TRNLEAVEAPPROVAL in one transaction with bound parameters, then notifies the applicant.
+     */
+    async leaveAction(data: any) {
+        const tranNo = String(data?.TRAN_NO ?? '').trim();
+        const action = String(data?.ACTION ?? '').trim().toUpperCase();
+        if (!/^\d+$/.test(tranNo)) throw new BadRequestException('Invalid leave reference.');
+        if (action !== 'APPROVE' && action !== 'REJECT') throw new BadRequestException('Invalid action.');
+
+        const approverEmp = String(data?.APPROVER_EMP ?? '').trim();
+        const userId = String(data?.USER_ID ?? approverEmp).trim().slice(0, 50);
+        const remark = String(data?.REMARK ?? '').trim().slice(0, 500) || (action === 'APPROVE' ? '--' : '');
+        const newStatus = action === 'APPROVE' ? '0' : '11';
+
+        const rows: any[] = await this.dataSource.query(
+            `SELECT TOP 1 EMP_NO, LTRIM(RTRIM(STATUS_CODE)) AS STATUS_CODE FROM TRNEMPLEAVEH WHERE TRAN_NO = CONVERT(BIGINT, @0)`,
+            [tranNo],
+        );
+        const leave = rows?.[0];
+        if (!leave) throw new BadRequestException('Leave application not found.');
+        if (!['21', '22', '23'].includes(String(leave.STATUS_CODE))) {
+            throw new BadRequestException('This leave application is already processed.');
+        }
+
+        await this.dataSource.query(
+            `SET XACT_ABORT ON;
+             BEGIN TRAN;
+               UPDATE TRNEMPLEAVEH     SET STATUS_CODE = @1, SYSAPR_LOGIN = @2, SYSCHNG_REMARK = @3 WHERE TRAN_NO = CONVERT(BIGINT, @0);
+               UPDATE TRNEMPLEAVEI     SET STATUS_CODE = @1, SYSAPR_LOGIN = @2 WHERE TRAN_NO = CONVERT(BIGINT, @0);
+               UPDATE TRNLEAVEAPPROVAL SET STATUS_CODE = @1, SYSAPR_LOGIN = @2, SYSCHNG_REMARK = @3 WHERE TRAN_NO = CONVERT(BIGINT, @0);
+             COMMIT TRAN;`,
+            [tranNo, newStatus, userId, remark],
+        );
+
+        // Notify the applicant (in-app + push). A notification failure must not undo the approval.
+        try {
+            const sysDate: any[] = await this.dataSource.query(`EXEC Get_SYSDATETIME`);
+            const sysDateTime = sysDate?.[0]?.[''] || formatSysDateTime();
+            const applicantEmp = String(leave.EMP_NO ?? '').trim();
+            const isApproved = action === 'APPROVE';
+            const notif = {
+                notifType: 'LEAVE',
+                refTranNo: tranNo,
+                routeUrl: '/pages/leave-application',
+                title: `Leave Application ${isApproved ? 'Approved' : 'Rejected'}`,
+                message: `Your leave application (Ref #${tranNo}) has been ${isApproved ? 'approved' : 'rejected'}.`,
+            };
+            if (applicantEmp) {
+                await this.dataSource.query(buildNotificationInsertSql({
+                    ...notif,
+                    from: approverEmp || 'HRMS',
+                    to: applicantEmp,
+                    sysDateTime,
+                    sysLogin: userId || approverEmp || 'HRMS',
+                }));
+                void this.fcm.pushForNotification({ ...notif, to: applicantEmp });
+            }
+        } catch { }
+
+        return { success: true, TRAN_NO: tranNo, STATUS_CODE: Number(newStatus) };
     }
 
     async getLeaveStatus(data: any) {
@@ -792,7 +944,6 @@ export class MobileAppService {
         const sysDateTime = sysDate?.[0]?.[''] || formatSysDateTime();
         const tranNo = escapeSql(data?.TRAN_NO);
         const userId = escapeSql(data?.USER_ID || data?.EMP_NO || 'HR');
-        const approverEmp = escapeSql(data?.EMP_NO || data?.USER_ID || '10016');
         const remark = escapeSql(data?.REMARK || '');
 
         const q1 = isApprove
@@ -1178,23 +1329,8 @@ export class MobileAppService {
 
     // ─── Notifications ─────────────────────────────────────────────────────────
     async saveFcmToken(body: any) {
-        const empNo = escapeSql(body?.EMP_NO || '');
-        const token = escapeSql(body?.FCM_TOKEN || '');
-        const deviceType = escapeSql(body?.DEVICE_TYPE || 'android');
-        const deviceId = escapeSql(body?.DEVICE_ID || '');
-        if (!empNo || !token) return { success: false };
-
-        try {
-            await this.dataSource.query(`
-                IF OBJECT_ID('EMP_FCM_TOKENS', 'U') IS NOT NULL
-                BEGIN
-                    DELETE FROM EMP_FCM_TOKENS WHERE EMP_NO = '${empNo}' AND DEVICE_ID = '${deviceId}';
-                    INSERT INTO EMP_FCM_TOKENS (EMP_NO, FCM_TOKEN, DEVICE_TYPE, DEVICE_ID, UPDATED_AT)
-                    VALUES ('${empNo}', '${token}', '${deviceType}', '${deviceId}', GETDATE());
-                END
-            `);
-        } catch { }
-        return { success: true };
+        // Same FCM_DEVICE_TOKENS table as Payroll 1.0, so already-registered devices keep working
+        return await this.fcm.saveToken(body, formatSysDateTime());
     }
 
     async sendPushNotification(body: any) {
@@ -1224,6 +1360,18 @@ export class MobileAppService {
                 }));
             } catch { }
         }
+        if (empNo) {
+            const isAll = empNo.toUpperCase() === 'ALL';
+            void this.fcm.pushForNotification({
+                to: isAll ? '' : empNo,
+                isBroadcast: isAll,
+                title,
+                message,
+                notifType,
+                refTranNo: String(refTranNo),
+                routeUrl,
+            });
+        }
         return { success: true };
     }
 
@@ -1237,12 +1385,96 @@ export class MobileAppService {
         return { success: true };
     }
 
+    /**
+     * Creates today's birthday notifications (idempotent: safe to call on every app open).
+     * Per birthday employee:
+     *   - personal wish   : TO = EMP_NO,  REF_TRAN_NO = BDAY-<EMP_NO>-<YYYYMMDD>
+     *   - team broadcast  : IS_BROADCAST, REF_TRAN_NO = BDAYALL-<EMP_NO>-<YYYYMMDD>
+     * FROM = 'HRMS' (system), never a hardcoded employee.
+     */
     async triggerBirthdays() {
         const list = await this.dataSource.query(`
             SELECT EMP_NO, NAME, BIRTH_DATE FROM MSTEMPLOYEE
             WHERE STATUS_CODE = 0 AND MONTH(BIRTH_DATE) = MONTH(GETDATE()) AND DAY(BIRTH_DATE) = DAY(GETDATE())
         `);
-        return { success: true, count: list?.length || 0, birthdays: list || [] };
+
+        const now = new Date();
+        const pad = (n: number) => n.toString().padStart(2, '0');
+        const ymd = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
+        const sysDateTime = formatSysDateTime(now);
+        let created = 0;
+
+        for (const emp of list || []) {
+            const empNo = String(emp.EMP_NO ?? '').trim();
+            if (!empNo) continue;
+            const name = String(emp.NAME ?? '').trim() || `Employee ${empNo}`;
+
+            const items = [
+                {
+                    ref: `BDAY-${empNo}-${ymd}`,
+                    to: empNo,
+                    isBroadcast: 0,
+                    title: 'Happy Birthday!',
+                    message: `Dear ${name}, wishing you a very Happy Birthday! Have a wonderful day and a great year ahead!`,
+                },
+                {
+                    ref: `BDAYALL-${empNo}-${ymd}`,
+                    to: '',
+                    isBroadcast: 1,
+                    title: 'Birthday Today',
+                    message: `Today is ${name}'s birthday. Send your wishes!`,
+                },
+            ];
+
+            for (const it of items) {
+                try {
+                    const insertSql = buildNotificationInsertSql({
+                        notifType: 'BIRTHDAY',
+                        from: 'HRMS',
+                        to: it.to,
+                        isBroadcast: it.isBroadcast,
+                        refTranNo: it.ref,
+                        routeUrl: '/pages/birthday',
+                        title: it.title,
+                        message: it.message,
+                        sysDateTime,
+                        sysLogin: 'HRMS',
+                    });
+                    const res = await this.dataSource.query(`
+                        IF NOT EXISTS (SELECT 1 FROM NOTIFICATION WHERE NOTIF_TYPE = 'BIRTHDAY' AND REF_TRAN_NO = '${escapeSql(it.ref)}')
+                        BEGIN
+                            ${insertSql}
+                            SELECT 1 AS CREATED
+                        END
+                    `);
+                    if (Array.isArray(res) && res.some((r: any) => r?.CREATED === 1)) {
+                        created++;
+                        void this.fcm.pushForNotification({
+                            to: it.to,
+                            isBroadcast: it.isBroadcast,
+                            excludeEmpNos: it.isBroadcast ? [empNo] : [],
+                            title: it.title,
+                            message: it.message,
+                            notifType: 'BIRTHDAY',
+                            refTranNo: it.ref,
+                            routeUrl: '/pages/birthday',
+                        });
+                    }
+                } catch (e: any) {
+                    console.error(`[Birthday] Notification ${it.ref} failed:`, e?.message);
+                }
+            }
+        }
+
+        // Close birthday notifications from earlier days so they don't stay forever
+        try {
+            await this.dataSource.query(`
+                UPDATE NOTIFICATION SET STATUS_CODE = 1
+                WHERE NOTIF_TYPE = 'BIRTHDAY' AND STATUS_CODE = 0 AND LEFT(SYSADD_DATETIME, 8) < '${ymd}'
+            `);
+        } catch { }
+
+        return { success: true, count: list?.length || 0, created, birthdays: list || [] };
     }
 
     // ─── Profile Photo ─────────────────────────────────────────────────────────
