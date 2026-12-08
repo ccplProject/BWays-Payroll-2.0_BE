@@ -11,7 +11,7 @@ export class CustomDbLogger implements TypeOrmLogger {
     constructor(
         private connectionInfo: string,
         private siteConfigKey: string
-    ) {}
+    ) { }
 
     logQuery(query: string, parameters?: any[], queryRunner?: QueryRunner) {
         console.log(`\x1b[36m[Site: ${this.siteConfigKey}] [DB: ${this.connectionInfo}]\x1b[0m query: ${query}`);
@@ -32,11 +32,11 @@ export class CustomDbLogger implements TypeOrmLogger {
         console.warn(`\x1b[33m[Site: ${this.siteConfigKey}] [DB: ${this.connectionInfo}] Slow Query (${time}ms): ${query}\x1b[0m`);
     }
 
-    logSchemaBuild(message: string, queryRunner?: QueryRunner) {}
+    logSchemaBuild(message: string, queryRunner?: QueryRunner) { }
 
-    logMigration(message: string, queryRunner?: QueryRunner) {}
+    logMigration(message: string, queryRunner?: QueryRunner) { }
 
-    log(level: 'log' | 'info' | 'warn', message: any, queryRunner?: QueryRunner) {}
+    log(level: 'log' | 'info' | 'warn', message: any, queryRunner?: QueryRunner) { }
 }
 
 // Caches for dynamic DataSource connections
@@ -273,4 +273,45 @@ export const createDataSourceProxy = (defaultDS: DataSource, isUserConnection: b
             return value;
         }
     }) as any;
+};
+
+export const getPool = async (
+    companyUnique: string | null = getCompanyUnique(),
+    companyId: string | number | null = getCompanyId(),
+): Promise<any> => {
+    const ds = await getCompanyDataSource(companyUnique, companyId);
+    const opts = (ds?.options || {}) as any;
+    const driverMaster = (ds?.driver as any)?.master;
+
+    return {
+        dataSource: ds,
+        pool: driverMaster?.pool || driverMaster,
+        config: {
+            server: opts.host ?? opts.server,
+            port: opts.port,
+            user: opts.username ?? opts.user,
+            password: opts.password,
+            database: opts.database,
+        },
+    };
+};
+
+export const getUserPool = async (
+    companyUnique: string | null = getCompanyUnique(),
+): Promise<any> => {
+    const ds = await getUserDataSource(companyUnique);
+    const opts = (ds?.options || {}) as any;
+    const driverMaster = (ds?.driver as any)?.master;
+
+    return {
+        dataSource: ds,
+        pool: driverMaster?.pool || driverMaster,
+        config: {
+            server: opts.host ?? opts.server,
+            port: opts.port,
+            user: opts.username ?? opts.user,
+            password: opts.password,
+            database: opts.database,
+        },
+    };
 };
