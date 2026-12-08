@@ -6,6 +6,7 @@ import { TRNMATERIALREQD } from '../../../Entity/TRNMATERIALREQD.entity';
 import { TRNMATERIALREQAPPROVAL } from '../../../Entity/TRNMATERIALREQAPPROVAL.entity';
 import { TRNMATERIALREQH_CONST } from '../../../TableClasses/Pay/TRNMATERIALREQH';
 import { buildNotificationInsertSql } from '../../MobileApp/mobile-app-db.helper';
+import { FcmService } from '../../../libs/Fcm/fcm.service';
 
 export interface MaterialReqItemDto {
     MATERIAL_NAME: string;
@@ -35,7 +36,10 @@ export interface ActionMaterialReqDto {
 
 @Injectable()
 export class MaterialRequisitionService {
-    constructor(private readonly dataSource: DataSource) { }
+    constructor(
+        private readonly dataSource: DataSource,
+        private readonly fcm: FcmService,
+    ) { }
 
     private formatSysDateTime(date = new Date()): string {
         const pad = (n: number) => n.toString().padStart(2, '0');
@@ -125,6 +129,15 @@ export class MaterialRequisitionService {
                 sysLogin: (p.sysLogin || 'SYSTEM').substring(0, 10),
             }),
         );
+        // Phone push (best-effort, does not delay the API response)
+        void this.fcm.pushForNotification({
+            to: p.to,
+            title: p.title,
+            message: p.message,
+            notifType: MaterialRequisitionService.NOTIF_TYPE,
+            refTranNo: p.reqNo,
+            routeUrl: p.routeUrl,
+        });
     }
 
     /** Ask every approver of `level` to act (skips the applicant). Inserts run one by one (ID = MAX+1). */
@@ -155,7 +168,7 @@ export class MaterialRequisitionService {
             if (statusCode === TRNMATERIALREQH_CONST.STATUS_APPROVED) {
                 // No approval configured: approved straight away
                 await this.insertNotification({
-                    from: 'HRMS',
+                    from: applicantEmpNo,
                     to: applicantEmpNo,
                     reqNo,
                     routeUrl: MaterialRequisitionService.ROUTE_APPLICANT,
@@ -167,9 +180,8 @@ export class MaterialRequisitionService {
             }
 
             const firstLevelName = await this.getLevelName(1);
-            // FROM = 'HRMS' (not the applicant) so the app does not hide it as "own request"
             await this.insertNotification({
-                from: 'HRMS',
+                from: applicantEmpNo,
                 to: applicantEmpNo,
                 reqNo,
                 routeUrl: MaterialRequisitionService.ROUTE_APPLICANT,
