@@ -113,6 +113,7 @@ export const getUserDataSource = async (uniqueKey: string | null): Promise<DataS
         username: userConfig.username,
         password: userConfig.password,
         database: userConfig.database,
+        entities: APP_ENTITIES,
         synchronize: false,
         options: {
             encrypt: false,
@@ -147,7 +148,14 @@ export const getCompanyDataSource = async (
 
     try {
         const userDS = await getUserDataSource(companyUnique);
-        
+
+        // Single-DB deployments (like BWAYSHRMS) use CNFCOMPANY instead of CNFCOMPANYLIST
+        const tableCheck = await userDS.query(`SELECT OBJECT_ID('CNFCOMPANYLIST', 'U') AS OBJ_ID`);
+        if (!tableCheck || !tableCheck[0]?.OBJ_ID) {
+            companyDataSourceCache.set(cacheKey, userDS);
+            return userDS;
+        }
+
         // CNFCOMPANYLIST contains the target company DB info
         const result = await userDS.query(
             `SELECT ERP_DATABASE, IP_ADDRESS, DBUSER_ID, DBUSER_PASSWORD FROM CNFCOMPANYLIST WHERE COMPANY_ID = @0`,
