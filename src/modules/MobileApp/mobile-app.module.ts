@@ -4,6 +4,7 @@ import { MaterialRequisitionModule } from '../Transaction/MaterialRequisition/ma
 import { ReportLinkModule } from '../Config/ReportLink/report-link.module';
 import { MobileAppController } from './mobile-app.controller';
 import { MobileAppService } from './mobile-app.service';
+import { LeaveAttachmentService } from './leave-attachment.service';
 
 @Module({
     imports: [
@@ -15,7 +16,7 @@ import { MobileAppService } from './mobile-app.service';
         ReportLinkModule,
     ],
     controllers: [MobileAppController],
-    providers: [MobileAppService],
+    providers: [MobileAppService, LeaveAttachmentService],
     exports: [MobileAppService],
 })
 export class MobileAppModule {}
