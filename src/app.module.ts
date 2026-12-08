@@ -34,6 +34,7 @@ import {
 } from './database/connection_manager';
 import { APP_ENTITIES } from './database/entities';
 import { CompanyContextMiddleware } from './database/company-context.middleware';
+import { ReportModule } from './report/report.module';
 
 @Module({
   imports: [
@@ -108,7 +109,7 @@ import { CompanyContextMiddleware } from './database/company-context.middleware'
     ToolsModule,
     MaterialRequisitionModule,
     ReportLinkModule,
-    MobileAppModule
+    MobileAppModule, ReportModule,
   ],
 
   controllers: [AppController],
