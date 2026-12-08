@@ -1,6 +1,19 @@
-import { Body, Controller, Get, Param, Post, UploadedFiles, UseInterceptors } from '@nestjs/common';
-import { FilesInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
+import {
+    BadRequestException,
+    Body,
+    Controller,
+    Get,
+    Param,
+    Post,
+    Res,
+    UploadedFile,
+    UploadedFiles,
+    UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
+import { diskStorage, memoryStorage } from 'multer';
+import { isAllowedLeaveAttachMime, LEAVE_ATTACH_MAX_BYTES } from './leave-attachment.service';
 import { existsSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { Public } from '../../auth/Public';
@@ -86,9 +99,55 @@ export class MobileAppController {
         return await this.mobileAppService.approveLeave(body);
     }
 
+    /**
+     * Accepts JSON as before, or multipart/form-data with `payload` (the same JSON as a string)
+     * plus an optional single `file` (jpg / png / pdf, max 5 MB).
+     */
     @Post('transactions/leaveapp')
-    async leaveApp(@Body() body: any) {
-        return await this.mobileAppService.leaveApp(body);
+    @UseInterceptors(
+        FileInterceptor('file', {
+            storage: memoryStorage(),
+            limits: { fileSize: LEAVE_ATTACH_MAX_BYTES, files: 1 },
+            fileFilter: (_req, file, cb) =>
+                isAllowedLeaveAttachMime(file.mimetype)
+                    ? cb(null, true)
+                    : cb(new BadRequestException('Only JPG, PNG or PDF files are allowed.'), false),
+        }),
+    )
+    async leaveApp(@Body() body: any, @UploadedFile() file?: Express.Multer.File) {
+        let data = body;
+        if (typeof body?.payload === 'string') {
+            try {
+                data = JSON.parse(body.payload);
+            } catch {
+                throw new BadRequestException('Invalid leave payload.');
+            }
+        }
+        return await this.mobileAppService.leaveApp(data, file);
+    }
+
+    @Post('leave/action')
+    async leaveAction(@Body() body: any) {
+        return await this.mobileAppService.leaveAction(body);
+    }
+
+    @Get('leave/attachment-required')
+    async getLeaveAttachmentRequired() {
+        return await this.mobileAppService.getLeaveAttachmentRequired();
+    }
+
+    @Get('leave/attachment/:tranNo')
+    async getLeaveAttachment(@Param('tranNo') tranNo: string) {
+        return await this.mobileAppService.getLeaveAttachment(tranNo);
+    }
+
+    @Get('leave/attachment/:tranNo/file')
+    async getLeaveAttachmentFile(@Param('tranNo') tranNo: string, @Res() res: Response) {
+        const f = await this.mobileAppService.getLeaveAttachmentFile(tranNo);
+        res.setHeader('Content-Type', f.mime);
+        res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(f.originalName)}`);
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.sendFile(f.abs);
     }
 
     @Post('transactions/getLeaveStatus')
