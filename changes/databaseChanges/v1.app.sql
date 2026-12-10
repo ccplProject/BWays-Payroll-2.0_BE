@@ -80,3 +80,26 @@ BEGIN
     VALUES (10, 25, 250300000, 250300009, N'Leave Register (With Attachment)', N'BWAYSSTD', 11, N'Transaction/pay-leave-register-report', 0, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, 9, N'2026120816:00:00', N'BWAYS', NULL, 1, N'Transaction/pay-leave-register-report', NULL, NULL, N'Leave Register (With Attachment)');
 END
 GO
+
+
+CREATE TABLE [dbo].[NOTIFICATION](
+	[ID] [bigint] NOT NULL,
+	[NOTIF_TYPE] [varchar](30) NOT NULL,
+	[FROM] [varchar](50) NULL,
+	[TO] [varchar](50) NOT NULL,
+	[IS_BROADCAST] [bit] NULL,
+	[REF_TRAN_NO] [varchar](50) NULL,
+	[ROUTE_URL] [varchar](100) NULL,
+	[STATUS_CODE] [int] NULL,
+	[TITLE] [nvarchar](150) NOT NULL,
+	[MESSAGE] [nvarchar](500) NOT NULL,
+	[SYSADD_DATETIME] [dbo].[UTypeDateTime] NULL,
+	[SYSADD_LOGIN] [nvarchar](20) NULL,
+	[SYSCHNG_DATETIME] [dbo].[UTypeDateTime] NULL,
+	[SYSCHNG_LOGIN] [nvarchar](20) NULL,
+PRIMARY KEY CLUSTERED 
+(
+	[ID] ASC
+)WITH (PAD_INDEX = OFF, STATISTICS_NORECOMPUTE = OFF, IGNORE_DUP_KEY = OFF, ALLOW_ROW_LOCKS = ON, ALLOW_PAGE_LOCKS = ON) ON [PRIMARY]
+) ON [PRIMARY]
+GO
