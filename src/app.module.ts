@@ -7,6 +7,10 @@ import { AuthModule } from './auth/auth.module';
 import { PublicModule } from './public/public.module';
 import { CommonModule } from './libs/Common/common.module';
 import { CommonMethodsModule } from './modules/CommonMethods/common-methods.module';
+import { MaterialRequisitionModule } from './modules/Transaction/MaterialRequisition/material-requisition.module';
+import { LeaveRegisterModule } from './modules/Transaction/LeaveRegister/leave-register.module';
+import { ReportLinkModule } from './modules/Config/ReportLink/report-link.module';
+import { MobileAppModule } from './modules/MobileApp/mobile-app.module';
 import { ToolsModule } from './tools/tools.module';
 
 import {
@@ -31,6 +35,8 @@ import {
 } from './database/connection_manager';
 import { APP_ENTITIES } from './database/entities';
 import { CompanyContextMiddleware } from './database/company-context.middleware';
+import { ReportModule } from './report/report.module';
+import { FcmModule } from './libs/Fcm/fcm.module';
 
 @Module({
   imports: [
@@ -102,7 +108,12 @@ import { CompanyContextMiddleware } from './database/company-context.middleware'
     CommonMethodsModule,
     AuthModule,
     PublicModule,
-    ToolsModule
+    ToolsModule,
+    MaterialRequisitionModule,
+    LeaveRegisterModule,
+    ReportLinkModule,
+    MobileAppModule, ReportModule,
+    FcmModule,
   ],
 
   controllers: [AppController],

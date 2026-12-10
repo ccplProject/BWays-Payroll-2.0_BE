@@ -29,8 +29,8 @@ export const __MSSQL_DB_USPORT: number = 1433;
 export const __MSSQL_DB_USUSER: string = "sa";
 export const __MSSQL_DB_USPASSWORD: string = '123456';
 
-export const __MSSQL_DATABASE_MAIN: string = 'PARIKHM_20268';
-export const __MSSQL_DATABASE_USER: string = 'PARIKHM_20268'; // Currently same as MAIN, can be changed to separate USERS DB in future
+export const __MSSQL_DATABASE_MAIN: string = 'BWAYSHRMS';
+export const __MSSQL_DATABASE_USER: string = 'BWAYSHRMS'; // Currently same as MAIN, can be changed to separate USERS DB in future
 
 //-------------- Multi-Client DB Schema Version Handling
 // Set to true to automatically check and filter missing columns per client DB (prevents "Invalid column name" errors)
@@ -60,7 +60,7 @@ export const __WHATSAPP_CONFIG: any = [
 ];
 
 //*-------------- report 
-export const __CREXPORT: string = "crexport.v2.exe";
+export const __CREXPORT: string = "crexport.v3.exe";
 
 //-------------- AI Config 
 export const __AI_API_LOGSHEET: string = "http://192.168.1.207:8000/extract/";

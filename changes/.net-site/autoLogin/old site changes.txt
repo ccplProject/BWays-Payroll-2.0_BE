@@ -1,0 +1,417 @@
+====================================================================================================
+                        BWAYS-HRMS (PayWebSite) - COMPLETE CHANGE LOG
+====================================================================================================
+Date: 17-Nov-2026
+Purpose: Implement Auto-Login, Auto Company Selection, Cookieless Session, and Iframe Shortcut Handler
+Target Project: D:\Projects\BWays-HRMS\Old-Site\PayWebSite
+====================================================================================================
+
+----------------------------------------------------------------------------------------------------
+TABLE OF CONTENTS:
+----------------------------------------------------------------------------------------------------
+1. Supported URL Formats
+2. File Changes & Code Details:
+   - 1. Login.Aspx
+   - 2. Login.Aspx.vb
+   - 3. FrameMain.Aspx
+   - 4. FrameMain.Aspx.vb
+   - 5. Comm\Company.Aspx (New File)
+   - 6. Comm\Company.Aspx.vb (New File)
+   - 7. Comm\CNFCompanyList.Aspx (New File)
+   - 8. Comm\CNFCompanyList.Aspx.vb (New File)
+   - 9. Web.Config
+   - 10. Global.Asax
+----------------------------------------------------------------------------------------------------
+
+
+====================================================================================================
+1. SUPPORTED URL FORMATS
+====================================================================================================
+
+1. Auto Login:
+   http://<host>/PayWebSite/Login.Aspx?UserName=admin&Password=12345
+
+2. Auto Company Selection:
+   http://<host>/PayWebSite/Comm/Company.Aspx?companyId=102
+
+3. Auto Login + Company Selection:
+   http://<host>/PayWebSite/Login.Aspx?UserName=admin&Password=12345&companyId=102
+
+4. Cookieless URL Format (generated automatically by ASP.NET):
+   http://<host>/PayWebSite/(S(dyjdcom4egogbjm14c2oyjfd))/Login.Aspx
+
+
+====================================================================================================
+2. FILE CHANGES & EXACT CODE
+====================================================================================================
+
+----------------------------------------------------------------------------------------------------
+FILE 1: Old-Site\PayWebSite\Login.Aspx
+----------------------------------------------------------------------------------------------------
+Location: <head> tag (Line 11) and <script> tag at bottom (Line 198)
+
+CHANGE 1.1: Added Iframe URL Sync postMessage inside <head>:
+------------------------------------------------------------
+	<script>
+		window.parent.postMessage(
+			{
+				type: 'IFRAME_URL_CHANGE',
+				url: window.location.href
+			},
+			'*'
+		);
+	</script>
+
+CHANGE 1.2: Updated init() function for QueryString auto-fill & auto-submit:
+---------------------------------------------------------------------------
+[BEFORE]:
+	function init() {
+<%		If dsLog.Tables.count > 0 Then : If dsLog.Tables(0).Rows.count > 0 Then %>
+			document.getElementById("txtUserId").value= "<%=dsLog.Tables(0).Rows(0).Item("User_Code")%>"
+<%		End If : End If %>
+
+		if (document.getElementById("txtUserId").value == "") {
+			document.getElementById("txtUserId").value = "ADMIN"
+		}
+		document.getElementById("txtUserId").focus();
+		document.getElementById("txtUserId").select();
+
+		var newHeight;
+		newHeight 	= document.body.clientHeight;
+		document.getElementById("container").style.height = newHeight + "px";
+	}
+
+[AFTER]:
+	function init() {
+
+        // Auto-fill from server log (existing logic)
+        <% If dsLog.Tables.Count > 0 AndAlso dsLog.Tables(0).Rows.Count > 0 Then %>
+			document.getElementById("txtUserId").value =
+		"<%= dsLog.Tables(0).Rows(0)("User_Code").ToString() %>";
+        <% End If %>
+
+        // Auto-fill from QueryString (URL)
+        var qsUser = "<%= Request.QueryString("UserName") %>";
+		var qsPass = "<%= Request.QueryString("Password") %>";
+
+		if (qsUser !== "" && qsPass !== "") {
+			document.getElementById("txtUserId").value = qsUser;
+			document.getElementById("txtPassword").value = qsPass;
+
+			// Auto-click login button
+			setTimeout(function () {
+				document.getElementById("<%= btnEnter.ClientID %>").click();
+			}, 300);
+		}
+
+		// Default ADMIN if empty
+		if (document.getElementById("txtUserId").value === "") {
+			document.getElementById("txtUserId").value = "ADMIN";
+		}
+
+		document.getElementById("txtUserId").focus();
+		document.getElementById("txtUserId").select();
+
+		// Full height container
+		var newHeight = document.body.clientHeight;
+		document.getElementById("container").style.height = newHeight + "px";
+	}
+
+
+----------------------------------------------------------------------------------------------------
+FILE 2: Old-Site\PayWebSite\Login.Aspx.vb
+----------------------------------------------------------------------------------------------------
+Location: btnEnter_Click (Lines 73, 86) and new helper method (Line 109) and SerVariables() (Line 121)
+
+CHANGE 2.1: Added RedirectToCompany() Helper Function:
+------------------------------------------------------
+    Protected Sub RedirectToCompany(Optional ByVal defaultPage As String = "FrameMain.Aspx")
+        Dim qsCompanyId As String = Convert.ToString(Request.QueryString("companyId"))
+
+        If Not String.IsNullOrEmpty(qsCompanyId) Then
+            Response.Redirect(defaultPage & "?companyId=" & qsCompanyId, False)
+        Else
+            Response.Redirect(defaultPage, False)
+        End If
+
+        Context.ApplicationInstance.CompleteRequest()
+    End Sub
+
+CHANGE 2.2: Replaced Response.Redirect("FrameMain.Aspx") with RedirectToCompany():
+----------------------------------------------------------------------------------
+[BEFORE]:
+    SerVariables()
+    Response.Redirect("FrameMain.Aspx")
+
+[AFTER]:
+    SerVariables()
+    RedirectToCompany()
+
+CHANGE 2.3: Updated SerVariables() to use companyId from QueryString if provided:
+--------------------------------------------------------------------------------
+[BEFORE]:
+    dsCompanyDetails = ObjWebComm.GetTableFields(Cache.Get(session.sessionID + "CompanyId"), "CNFCOMPANY", "...", "COMPANY_ID = " & Application("MasterCompanyID"))
+    ...
+    Cache(session.sessionID + "CompanyId") = Application("MasterCompanyID")
+    Cache(session.sessionID + "CompanyName") = Application("CompanyName")
+
+[AFTER]:
+    Dim strCompId As String = Convert.ToString(Request.QueryString("companyId"))
+    If String.IsNullOrEmpty(strCompId) Then
+        strCompId = Convert.ToString(Application("MasterCompanyID"))
+    End If
+
+    dsCompanyDetails = ObjWebComm.GetTableFields(Cache.Get(session.sessionID + "CompanyId"), "CNFCOMPANY", "CNFCOMPANY.* , ISNULL(CNFCOMPANY.ADDRESS1,'') + ' '+ ISNULL(CNFCOMPANY.ADDRESS2,'') + ' '+ ISNULL(CNFCOMPANY.CITY_NAME,'')+ ' '+ ISNULL(CNFCOMPANY.PINCODE,'') AS ADDRESS, CNFCOMPANY.CURRENCY, CNFCOMPANY.SHORTDATE_FORMAT","COMPANY_ID = " & strCompId)
+    ...
+    Cache(session.sessionID + "CompanyId") = strCompId
+    If dsCompanyDetails.Tables.Count > 0 AndAlso dsCompanyDetails.Tables(0).Rows.Count > 0 Then
+        If dsCompanyDetails.Tables(0).Columns.Contains("NAME") AndAlso Not IsDBNull(dsCompanyDetails.Tables(0).Rows(0).Item("NAME")) Then
+            Cache(session.sessionID + "CompanyName") = dsCompanyDetails.Tables(0).Rows(0).Item("NAME")
+        Else
+            Cache(session.sessionID + "CompanyName") = Application("CompanyName")
+        End If
+        Cache(session.sessionID + "CompanyShortName") = dsCompanyDetails.Tables(0).Rows(0).Item("SHORT_NAME")
+        Cache(session.sessionID + "CompanyAddress")   = dsCompanyDetails.Tables(0).Rows(0).Item("ADDRESS")
+        Cache(session.sessionID + "CompanyPhone")     = "Phone No. " & dsCompanyDetails.Tables(0).Rows(0).Item("PHONE_NO")
+        Cache(session.sessionID + "CompanyFax")       = dsCompanyDetails.Tables(0).Rows(0).Item("FAX")
+        Cache(session.sessionID + "CompanyEmail")     = dsCompanyDetails.Tables(0).Rows(0).Item("EMAIL_ID")
+        Cache(session.sessionID + "CompanyWebSite")   = dsCompanyDetails.Tables(0).Rows(0).Item("WEBSITE")
+        Cache(session.sessionID + "Currency")         = dsCompanyDetails.Tables(0).Rows(0).Item("CURRENCY")
+        Cache(session.sessionID + "DateFormat")       = dsCompanyDetails.Tables(0).Rows(0).Item("SHORTDATE_FORMAT")
+    Else
+        Cache(session.sessionID + "CompanyName") = Application("CompanyName")
+    End If
+
+
+----------------------------------------------------------------------------------------------------
+FILE 3: Old-Site\PayWebSite\FrameMain.Aspx
+----------------------------------------------------------------------------------------------------
+Location: <head> tag (Line 10)
+
+CHANGE 3.1: Added Iframe URL Sync postMessage inside <head>:
+------------------------------------------------------------
+	<script>
+		window.parent.postMessage(
+			{
+				type: 'IFRAME_URL_CHANGE',
+				url: window.location.href
+			},
+			'*'
+		);
+	</script>
+
+
+----------------------------------------------------------------------------------------------------
+FILE 4: Old-Site\PayWebSite\FrameMain.Aspx.vb
+----------------------------------------------------------------------------------------------------
+Location: Page_Load (Line 28)
+
+CHANGE 4.1: Added companyId QueryString check to refresh Cache if company changed:
+---------------------------------------------------------------------------------
+    Dim qsCompanyId As String = Request.QueryString("companyId")
+    If Not String.IsNullOrEmpty(qsCompanyId) AndAlso qsCompanyId <> Convert.ToString(Cache(Session.SessionID + "CompanyId")) Then
+        Dim dsCompanyDetails As DataSet = objCommMethod.GetTableFields(qsCompanyId, "CNFCOMPANY", "CNFCOMPANY.* , ISNULL(CNFCOMPANY.ADDRESS1,'') + ' '+ ISNULL(CNFCOMPANY.ADDRESS2,'') + ' '+ ISNULL(CNFCOMPANY.CITY_NAME,'')+ ' '+ ISNULL(CNFCOMPANY.PINCODE,'') AS ADDRESS, CNFCOMPANY.CURRENCY, CNFCOMPANY.SHORTDATE_FORMAT","COMPANY_ID = " & qsCompanyId)
+        If dsCompanyDetails.Tables.Count > 0 AndAlso dsCompanyDetails.Tables(0).Rows.Count > 0 Then
+            Cache(session.sessionID + "CompanyId") = qsCompanyId
+            If dsCompanyDetails.Tables(0).Columns.Contains("NAME") AndAlso Not IsDBNull(dsCompanyDetails.Tables(0).Rows(0).Item("NAME")) Then
+                Cache(session.sessionID + "CompanyName") = dsCompanyDetails.Tables(0).Rows(0).Item("NAME")
+            End If
+            Cache(session.sessionID + "CompanyShortName") = dsCompanyDetails.Tables(0).Rows(0).Item("SHORT_NAME")
+            Cache(session.sessionID + "CompanyAddress")   = dsCompanyDetails.Tables(0).Rows(0).Item("ADDRESS")
+            Cache(session.sessionID + "CompanyPhone")     = "Phone No. " & dsCompanyDetails.Tables(0).Rows(0).Item("PHONE_NO")
+            Cache(session.sessionID + "CompanyFax")       = dsCompanyDetails.Tables(0).Rows(0).Item("FAX")
+            Cache(session.sessionID + "CompanyEmail")     = dsCompanyDetails.Tables(0).Rows(0).Item("EMAIL_ID")
+            Cache(session.sessionID + "CompanyWebSite")   = dsCompanyDetails.Tables(0).Rows(0).Item("WEBSITE")
+            Cache(session.sessionID + "Currency")         = dsCompanyDetails.Tables(0).Rows(0).Item("CURRENCY")
+            Cache(session.sessionID + "DateFormat")       = dsCompanyDetails.Tables(0).Rows(0).Item("SHORTDATE_FORMAT")
+        End If
+    End If
+
+
+----------------------------------------------------------------------------------------------------
+FILE 5: Old-Site\PayWebSite\Comm\Company.Aspx (NEW FILE)
+----------------------------------------------------------------------------------------------------
+<%@ Page Language="VB" AutoEventWireup="false" CodeFile="Company.Aspx.vb" Inherits="Company" %>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head runat="server">
+    <title>Company Selection</title>
+    <script type="text/javascript">
+        window.parent.postMessage(
+            {
+                type: 'IFRAME_URL_CHANGE',
+                url: window.location.href
+            },
+            '*'
+        );
+    </script>
+</head>
+<body>
+    <form id="form1" runat="server">
+    <div>
+        <h3>Loading Company...</h3>
+    </div>
+    </form>
+</body>
+</html>
+
+
+----------------------------------------------------------------------------------------------------
+FILE 6: Old-Site\PayWebSite\Comm\Company.Aspx.vb (NEW FILE)
+----------------------------------------------------------------------------------------------------
+Imports System
+Imports System.Data
+Imports System.Web.UI
+Imports CCPL.WebCommMethods
+
+Partial Class Company
+    Inherits System.Web.UI.Page
+
+    Protected Sub Page_Load(ByVal sender As Object, ByVal e As System.EventArgs) Handles Me.Load
+        Try
+            Dim qsCompanyId As String = Request.QueryString("companyId")
+
+            If Not String.IsNullOrEmpty(qsCompanyId) Then
+                Dim objCommMethod As New WebCommMethods()
+                Dim dsCompanyDetails As DataSet = objCommMethod.GetTableFields(qsCompanyId, "CNFCOMPANY", "CNFCOMPANY.* , ISNULL(CNFCOMPANY.ADDRESS1,'') + ' '+ ISNULL(CNFCOMPANY.ADDRESS2,'') + ' '+ ISNULL(CNFCOMPANY.CITY_NAME,'')+ ' '+ ISNULL(CNFCOMPANY.PINCODE,'') AS ADDRESS, CNFCOMPANY.CURRENCY, CNFCOMPANY.SHORTDATE_FORMAT", "COMPANY_ID = " & qsCompanyId)
+
+                If dsCompanyDetails.Tables.Count > 0 AndAlso dsCompanyDetails.Tables(0).Rows.Count > 0 Then
+                    Cache(Session.SessionID & "CompanyId") = qsCompanyId
+                    If dsCompanyDetails.Tables(0).Columns.Contains("NAME") AndAlso Not IsDBNull(dsCompanyDetails.Tables(0).Rows(0).Item("NAME")) Then
+                        Cache(Session.SessionID & "CompanyName") = dsCompanyDetails.Tables(0).Rows(0).Item("NAME")
+                    End If
+                    Cache(Session.SessionID & "CompanyShortName") = dsCompanyDetails.Tables(0).Rows(0).Item("SHORT_NAME")
+                    Cache(Session.SessionID & "CompanyAddress")   = dsCompanyDetails.Tables(0).Rows(0).Item("ADDRESS")
+                    Cache(Session.SessionID & "CompanyPhone")     = "Phone No. " & dsCompanyDetails.Tables(0).Rows(0).Item("PHONE_NO")
+                    Cache(Session.SessionID & "CompanyFax")       = dsCompanyDetails.Tables(0).Rows(0).Item("FAX")
+                    Cache(Session.SessionID & "CompanyEmail")     = dsCompanyDetails.Tables(0).Rows(0).Item("EMAIL_ID")
+                    Cache(Session.SessionID & "CompanyWebSite")   = dsCompanyDetails.Tables(0).Rows(0).Item("WEBSITE")
+                    Cache(Session.SessionID & "Currency")         = dsCompanyDetails.Tables(0).Rows(0).Item("CURRENCY")
+                    Cache(Session.SessionID & "DateFormat")       = dsCompanyDetails.Tables(0).Rows(0).Item("SHORTDATE_FORMAT")
+
+                    Response.Redirect("../FrameMain.Aspx", False)
+                    Context.ApplicationInstance.CompleteRequest()
+                    Exit Sub
+                End If
+            End If
+        Catch ex As Exception
+            Response.Write(ex.Message)
+        End Try
+    End Sub
+End Class
+
+
+----------------------------------------------------------------------------------------------------
+FILE 7: Old-Site\PayWebSite\Comm\CNFCompanyList.Aspx (NEW FILE)
+----------------------------------------------------------------------------------------------------
+<%@ Page Language="VB" AutoEventWireup="false" CodeFile="CNFCompanyList.Aspx.vb" Inherits="CNFCompanyList" %>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head runat="server">
+    <title>Company List</title>
+    <script type="text/javascript">
+        window.parent.postMessage(
+            {
+                type: 'IFRAME_URL_CHANGE',
+                url: window.location.href
+            },
+            '*'
+        );
+    </script>
+</head>
+<body>
+    <form id="form1" runat="server">
+    <div>
+    </div>
+    </form>
+</body>
+</html>
+
+
+----------------------------------------------------------------------------------------------------
+FILE 8: Old-Site\PayWebSite\Comm\CNFCompanyList.Aspx.vb (NEW FILE)
+----------------------------------------------------------------------------------------------------
+Imports System
+
+Partial Class CNFCompanyList
+    Inherits System.Web.UI.Page
+
+    Protected Sub Page_Load(ByVal sender As Object, ByVal e As System.EventArgs) Handles Me.Load
+        Try
+            Dim qsCompanyId As String = Request.QueryString("companyId")
+            If Not String.IsNullOrEmpty(qsCompanyId) Then
+                Response.Redirect("Company.Aspx?companyId=" & qsCompanyId, False)
+            Else
+                Response.Redirect("Company.Aspx", False)
+            End If
+            Context.ApplicationInstance.CompleteRequest()
+        Catch ex As Exception
+            Response.Write(ex.Message)
+        End Try
+    End Sub
+End Class
+
+
+----------------------------------------------------------------------------------------------------
+FILE 9: Old-Site\PayWebSite\Web.Config
+----------------------------------------------------------------------------------------------------
+Location: <system.web> (Line 66)
+
+CHANGE 9.1: Enabled Cookieless Session:
+---------------------------------------
+[BEFORE]:
+		<sessionState mode="InProc" timeout="2000"/>
+
+[AFTER]:
+		<sessionState mode="InProc" timeout="2000" cookieless="true" regenerateExpiredSessionId="true" />
+
+* Purpose: Automatically appends /(S(<session_id>))/ to the URL path for session tracking, matching ERP behavior.
+
+
+----------------------------------------------------------------------------------------------------
+FILE 10: Old-Site\PayWebSite\Global.Asax
+----------------------------------------------------------------------------------------------------
+Location: After Application_OnStart() (Line 50)
+
+CHANGE 10.1: Added Iframe Keyboard Shortcut Handler:
+----------------------------------------------------
+	' ==========================================
+	' IFRAME KEYBOARD SHORTCUT
+	' ==========================================
+	Sub Application_PreRequestHandlerExecute()
+
+		Dim page As System.Web.UI.Page
+
+		page = TryCast(HttpContext.Current.Handler, System.Web.UI.Page)
+
+		If page IsNot Nothing Then
+
+			Dim script As String
+
+			script = "document.addEventListener('keydown', function(e) {" & vbCrLf _
+				   & "    if (e.altKey || e.ctrlKey) {" & vbCrLf _
+				   & "        console.log(""----------SHORTCUT - PRESS----------"");" & vbCrLf _
+				   & "        window.parent.postMessage({" & vbCrLf _
+				   & "            type: 'IFRAME_SHORTCUT'," & vbCrLf _
+				   & "            key: e.key," & vbCrLf _
+				   & "            altKey: e.altKey," & vbCrLf _
+				   & "            ctrlKey: e.ctrlKey," & vbCrLf _
+				   & "            shiftKey: e.shiftKey," & vbCrLf _
+				   & "            tagName: e.target ? e.target.tagName : ''" & vbCrLf _
+				   & "        }, '*');" & vbCrLf _
+				   & "    }" & vbCrLf _
+				   & "});"
+
+			page.ClientScript.RegisterClientScriptBlock( _
+				page.GetType(), _
+				"IframeShortcutHandler", _
+				script, _
+				True _
+			)
+
+		End If
+
+	End Sub
+
+* Purpose: Listens for Alt / Ctrl keyboard shortcuts inside all ASP.NET pages in the iframe and sends an IFRAME_SHORTCUT postMessage to the parent container window.
+====================================================================================================
