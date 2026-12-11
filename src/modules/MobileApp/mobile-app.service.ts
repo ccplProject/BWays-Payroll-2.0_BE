@@ -567,8 +567,14 @@ export class MobileAppService {
                 AND TRNEMPLEAVEH.STATUS_CODE = ${statusCode}
                 AND TRNLEAVEAPPROVAL.STATUS_CODE = ${statusCode}
                 AND LEFT(TRNEMPLEAVEH.TRAN_NO, 2) = '${companyId}'
-                AND TRNEMPLEAVEH.EMP_NO IN (
-                    SELECT EMP_NO FROM MSTEMPLEAVEAUTH WHERE AUTHORISED_CODE = '${authorisedCode}' AND STATUS_CODE = 0
+                AND (
+                    LTRIM(RTRIM(CAST(TRNLEAVEAPPROVAL.EMP_NO AS VARCHAR(50)))) = '${authorisedCode}'
+                    OR (
+                        (TRNLEAVEAPPROVAL.EMP_NO IS NULL OR LTRIM(RTRIM(CAST(TRNLEAVEAPPROVAL.EMP_NO AS VARCHAR(50)))) = '')
+                        AND TRNEMPLEAVEH.EMP_NO IN (
+                            SELECT EMP_NO FROM MSTEMPLEAVEAUTH WHERE AUTHORISED_CODE = '${authorisedCode}' AND STATUS_CODE = 0
+                        )
+                    )
                 )
             ORDER BY TRNEMPLEAVEH.TRAN_DATE DESC, TRNEMPLEAVEH.TRAN_NO DESC
         `);
@@ -744,6 +750,38 @@ export class MobileAppService {
             this.leaveAttach.removeWritten(writtenPath);
             throw err;
         }
+
+        // Notify ONLY the selected authorized employee (dropdown selection), never other MSTEMPLEAVEAUTH users.
+        try {
+            const selectedApprover = String(
+                TRNLEAVEAPPROVAL?.[0]?.EMP_NO ?? TRNEMPLEAVEI?.[0]?.REF_EMPNO ?? '',
+            ).trim();
+            const applicantEmp = String(TRNEMPLEAVEH?.EMP_NO ?? '').trim();
+            if (selectedApprover && selectedApprover !== applicantEmp) {
+                const empRows: any[] = await this.dataSource.query(
+                    `SELECT TOP 1 NAME FROM MSTEMPLOYEE WHERE EMP_NO = @0`,
+                    [Number(applicantEmp) || applicantEmp],
+                );
+                const applicantName = String(empRows?.[0]?.NAME || `Emp #${applicantEmp}`).trim();
+                const notif = {
+                    notifType: 'LEAVE',
+                    refTranNo: String(tranNo || ''),
+                    routeUrl: '/pages/approval',
+                    title: 'Leave Approval Request',
+                    message: `${applicantName} applied for leave (${TRNEMPLEAVEH?.NO_DAYS || 1} day(s)). Tap to review.`,
+                };
+                await this.dataSource.query(buildNotificationInsertSql({
+                    ...notif,
+                    from: applicantEmp || 'HRMS',
+                    to: selectedApprover,
+                    isBroadcast: 0,
+                    sysDateTime,
+                    sysLogin: sysLogin || applicantEmp || 'HRMS',
+                }));
+                void this.fcm.pushForNotification({ ...notif, to: selectedApprover });
+            }
+        } catch { }
+
         return { success: true, TRAN_NO: tranNo };
     }
 
@@ -835,8 +873,12 @@ export class MobileAppService {
             [tranNo, newStatus, userId, remark],
         );
 
-        // Notify the applicant (in-app + push). A notification failure must not undo the approval.
+        // Close pending approval notifications for this leave and notify the applicant (in-app + push).
         try {
+            await this.dataSource.query(
+                `UPDATE NOTIFICATION SET STATUS_CODE = 1 WHERE NOTIF_TYPE = 'LEAVE' AND REF_TRAN_NO = @0 AND STATUS_CODE = 0`,
+                [tranNo],
+            );
             const sysDate: any[] = await this.dataSource.query(`EXEC Get_SYSDATETIME`);
             const sysDateTime = sysDate?.[0]?.[''] || formatSysDateTime();
             const applicantEmp = String(leave.EMP_NO ?? '').trim();
@@ -861,6 +903,35 @@ export class MobileAppService {
         } catch { }
 
         return { success: true, TRAN_NO: tranNo, STATUS_CODE: Number(newStatus) };
+    }
+
+    /** Soft-delete a pending leave application (sets STATUS_CODE = 1 instead of hard deleting). */
+    async deleteLeave(data: any) {
+        const tranNo = String(data?.TRAN_NO ?? '').trim();
+        if (!/^\d+$/.test(tranNo)) throw new BadRequestException('Invalid leave reference.');
+
+        const rows: any[] = await this.dataSource.query(
+            `SELECT TOP 1 LTRIM(RTRIM(STATUS_CODE)) AS STATUS_CODE FROM TRNEMPLEAVEH WHERE TRAN_NO = CONVERT(BIGINT, @0)`,
+            [tranNo],
+        );
+        const leave = rows?.[0];
+        if (!leave) throw new BadRequestException('Leave application not found.');
+        if (!['21', '22', '23'].includes(String(leave.STATUS_CODE))) {
+            throw new BadRequestException('Only pending leave applications can be deleted.');
+        }
+
+        await this.dataSource.query(
+            `SET XACT_ABORT ON;
+             BEGIN TRAN;
+               UPDATE TRNEMPLEAVEH     SET STATUS_CODE = 1 WHERE TRAN_NO = CONVERT(BIGINT, @0);
+               UPDATE TRNEMPLEAVEI     SET STATUS_CODE = 1 WHERE TRAN_NO = CONVERT(BIGINT, @0);
+               UPDATE TRNLEAVEAPPROVAL SET STATUS_CODE = 1 WHERE TRAN_NO = CONVERT(BIGINT, @0);
+               UPDATE NOTIFICATION     SET STATUS_CODE = 1 WHERE NOTIF_TYPE = 'LEAVE' AND REF_TRAN_NO = @0 AND STATUS_CODE = 0;
+             COMMIT TRAN;`,
+            [tranNo],
+        );
+
+        return { success: true, TRAN_NO: tranNo, STATUS_CODE: 1 };
     }
 
     async getLeaveStatus(data: any) {
@@ -1121,8 +1192,12 @@ export class MobileAppService {
         const targetYear = Number(data?.YEAR) || now.getFullYear();
         const currentYM = escapeSql(data?.CURRENT_YM || `${now.getFullYear()}${pad(now.getMonth() + 1)}`);
         const empNo = escapeSql(data?.EMP_NO || '');
+        const todayYmd = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
+        const yest = new Date(now);
+        yest.setDate(yest.getDate() - 1);
+        const yestYmd = `${yest.getFullYear()}${pad(yest.getMonth() + 1)}${pad(yest.getDate())}`;
 
-        const [monthlyChart, stats] = await Promise.all([
+        const [monthlyChart, stats, inOutRows] = await Promise.all([
             this.dataSource.query(`
                 SELECT DATENAME(MONTH, TRAN_DATE) AS MonthName, MONTH(TRAN_DATE) AS MonthNum, COUNT(*) AS TotalDays, SUM(PRESENT_DAYS) AS PRESENT_DAYS
                 FROM TRNPAYDAILYATT
@@ -1141,9 +1216,27 @@ export class MobileAppService {
                 FROM TRNPAYDAILYATT
                 WHERE EMP_NO = '${empNo}' AND LEFT(TRAN_DATE, 6) = '${currentYM}' AND STATUS_CODE = 0
             `),
+            this.dataSource.query(`
+                SELECT CONVERT(VARCHAR(8), TRAN_DATE, 112) AS YMD, IN_TIME, OUT_TIME
+                FROM TRNPAYDAILYATT
+                WHERE EMP_NO = '${empNo}'
+                  AND CONVERT(VARCHAR(8), TRAN_DATE, 112) IN ('${yestYmd}', '${todayYmd}')
+                  AND STATUS_CODE = 0
+            `),
         ]);
 
-        return { chartData: monthlyChart || [], stats: stats?.[0] || {} };
+        const yestRow = (inOutRows || []).find((r: any) => String(r?.YMD || '').trim() === yestYmd);
+        const todayRow = (inOutRows || []).find((r: any) => String(r?.YMD || '').trim() === todayYmd);
+        const fmtTime = (v: any) => (v != null && String(v).trim() !== '' ? String(v).trim() : '--');
+
+        return {
+            chartData: monthlyChart || [],
+            stats: stats?.[0] || {},
+            inOut: {
+                yesterday: { in: fmtTime(yestRow?.IN_TIME), out: fmtTime(yestRow?.OUT_TIME) },
+                today: { in: fmtTime(todayRow?.IN_TIME), out: fmtTime(todayRow?.OUT_TIME) },
+            },
+        };
     }
 
     async empAbCount(data: any) {

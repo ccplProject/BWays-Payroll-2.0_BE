@@ -131,6 +131,11 @@ export class MobileAppController {
         return await this.mobileAppService.leaveAction(body);
     }
 
+    @Post('leave/delete')
+    async deleteLeave(@Body() body: any) {
+        return await this.mobileAppService.deleteLeave(body);
+    }
+
     @Get('leave/attachment-required')
     async getLeaveAttachmentRequired() {
         return await this.mobileAppService.getLeaveAttachmentRequired();
