@@ -105,11 +105,14 @@ export class MaterialRequisitionService {
         }
     }
 
-    /** Close every still-unread notification of this requisition (someone already acted on it). */
-    private async closeRequisitionNotifications(reqNo: string) {
+    /** Close pending approval-request notifications (or all notifications on final approval/rejection). */
+    private async closeRequisitionNotifications(reqNo: string, closeAll = false) {
+        const filter = closeAll
+            ? ''
+            : `AND UPPER(ISNULL(TITLE, '')) NOT LIKE '%APPROVED%' AND UPPER(ISNULL(TITLE, '')) NOT LIKE '%REJECTED%'`;
         await this.dataSource.query(
             `UPDATE NOTIFICATION SET STATUS_CODE = 1
-             WHERE NOTIF_TYPE = @0 AND REF_TRAN_NO = @1 AND STATUS_CODE = 0`,
+             WHERE NOTIF_TYPE = @0 AND REF_TRAN_NO = @1 AND STATUS_CODE = 0 ${filter}`,
             [MaterialRequisitionService.NOTIF_TYPE, String(reqNo)],
         );
     }
@@ -205,7 +208,7 @@ export class MaterialRequisitionService {
         sysLogin: string,
     ) {
         try {
-            await this.closeRequisitionNotifications(reqNo);
+            await this.closeRequisitionNotifications(reqNo, false);
 
             const actedLevelName = await this.getLevelName(actedLevel);
             const actorName = actorEmpNo ? await this.getEmpName(actorEmpNo) : '';
@@ -224,11 +227,29 @@ export class MaterialRequisitionService {
             }
 
             if (nextStatus === TRNMATERIALREQH_CONST.STATUS_APPROVED) {
+                const now = new Date();
+                const pad = (n: number) => String(n).padStart(2, '0');
+                const approvedAt = `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+                const itemRows: any[] = await this.dataSource.query(
+                    `SELECT MATERIAL_NAME, QTY, UNIT FROM TRNMATERIALREQD WHERE REQ_NO = @0 ORDER BY SR_NO ASC`,
+                    [Number(reqNo)],
+                );
+                const itemsText = (itemRows || []).length > 0
+                    ? itemRows
+                        .map((it: any) => `- Material: ${it.MATERIAL_NAME || '-'} | Qty: ${it.QTY ?? 0}${it.UNIT ? ' ' + it.UNIT : ''}`)
+                        .join('\n')
+                    : '- Material: - | Qty: -';
+                const detailedMsg = [
+                    `Requisition #${reqNo} approved by ${by} (${actedLevelName})`,
+                    itemsText,
+                    `- Remark: ${remark || '-'}`,
+                    `- Date: ${approvedAt}`,
+                ].join('\n');
                 await this.insertNotification({
                     from, to: applicantEmpNo, reqNo, sysLogin,
                     routeUrl: MaterialRequisitionService.ROUTE_APPLICANT,
                     title: 'Requisition Approved',
-                    message: `Your material requisition #${reqNo} has been finally approved by ${by} (${actedLevelName}).${remarkText}`,
+                    message: detailedMsg,
                 });
                 return;
             }

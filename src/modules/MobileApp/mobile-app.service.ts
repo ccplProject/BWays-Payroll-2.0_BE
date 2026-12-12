@@ -300,14 +300,18 @@ export class MobileAppService {
                         UPDATE MSTEMPLOYEE SET LOGIN_PASSWORD = '${encryptedNew}'
                         WHERE (LTRIM(RTRIM(CAST(EMP_NO AS VARCHAR(50)))) = '${empNo}' OR LTRIM(RTRIM(CAST(USER_ID AS VARCHAR(50)))) = '${empNo}')
                     `);
-                } catch { }
+                } catch (e: any) {
+            console.error('[LeaveApp Notification] failed:', e?.message || e);
+        }
             }
 
             try {
                 const userDs = await this.getActiveUserDs();
                 const targetUserId = escapeSql(emp.USER_ID || emp.EMP_NO);
                 await userDs.query(`UPDATE USERS SET PASSWORD = '${encryptedNew}' WHERE USER_ID = '${targetUserId}'`);
-            } catch { }
+            } catch (e: any) {
+            console.error('[LeaveApp Notification] failed:', e?.message || e);
+        }
 
             try {
                 const notifSql = buildNotificationInsertSql({
@@ -326,7 +330,9 @@ export class MobileAppService {
                     title: 'Password Updated Successfully',
                     message: 'Your account password has been changed successfully.',
                 });
-            } catch { }
+            } catch (e: any) {
+            console.error('[LeaveApp Notification] failed:', e?.message || e);
+        }
 
             return { STATUS_CODE_: 0, MESSAGE: 'Password changed successfully!' };
         } catch (err: any) {
@@ -655,7 +661,9 @@ export class MobileAppService {
                 sysLogin: approverEmp,
             }));
             void this.fcm.pushForNotification({ ...leaveNotif, to: applicantEmp });
-        } catch { }
+        } catch (e: any) {
+            console.error('[LeaveApp Notification] failed:', e?.message || e);
+        }
 
         return true;
     }
@@ -780,7 +788,9 @@ export class MobileAppService {
                 }));
                 void this.fcm.pushForNotification({ ...notif, to: selectedApprover });
             }
-        } catch { }
+        } catch (e: any) {
+            console.error('[LeaveApp Notification] failed:', e?.message || e);
+        }
 
         return { success: true, TRAN_NO: tranNo };
     }
@@ -866,9 +876,13 @@ export class MobileAppService {
         await this.dataSource.query(
             `SET XACT_ABORT ON;
              BEGIN TRAN;
-               UPDATE TRNEMPLEAVEH     SET STATUS_CODE = @1, SYSAPR_LOGIN = @2, SYSCHNG_REMARK = @3 WHERE TRAN_NO = CONVERT(BIGINT, @0);
+               UPDATE TRNEMPLEAVEH     SET STATUS_CODE = @1, SYSAPR_LOGIN = @2 WHERE TRAN_NO = CONVERT(BIGINT, @0);
                UPDATE TRNEMPLEAVEI     SET STATUS_CODE = @1, SYSAPR_LOGIN = @2 WHERE TRAN_NO = CONVERT(BIGINT, @0);
-               UPDATE TRNLEAVEAPPROVAL SET STATUS_CODE = @1, SYSAPR_LOGIN = @2, SYSCHNG_REMARK = @3 WHERE TRAN_NO = CONVERT(BIGINT, @0);
+               UPDATE TRNLEAVEAPPROVAL SET STATUS_CODE = @1, SYSAPR_LOGIN = @2 WHERE TRAN_NO = CONVERT(BIGINT, @0);
+               IF COL_LENGTH('TRNLEAVEAPPROVAL', 'REMARK') IS NOT NULL
+                 UPDATE TRNLEAVEAPPROVAL SET REMARK = @3 WHERE TRAN_NO = CONVERT(BIGINT, @0);
+               IF COL_LENGTH('TRNEMPLEAVEH', 'SYSCHNG_REMARK') IS NOT NULL
+                 UPDATE TRNEMPLEAVEH SET SYSCHNG_REMARK = @3 WHERE TRAN_NO = CONVERT(BIGINT, @0);
              COMMIT TRAN;`,
             [tranNo, newStatus, userId, remark],
         );
@@ -900,7 +914,9 @@ export class MobileAppService {
                 }));
                 void this.fcm.pushForNotification({ ...notif, to: applicantEmp });
             }
-        } catch { }
+        } catch (e: any) {
+            console.error('[LeaveApp Notification] failed:', e?.message || e);
+        }
 
         return { success: true, TRAN_NO: tranNo, STATUS_CODE: Number(newStatus) };
     }
@@ -981,7 +997,59 @@ export class MobileAppService {
             if (fSql) queryArray.push(fSql);
         }
 
-        return await executeQueryBatch(this.dataSource, queryArray);
+        const result = await executeQueryBatch(this.dataSource, queryArray);
+
+        try {
+            const applicantEmp = String(header?.EMP_NO ?? '').trim();
+            if (applicantEmp) {
+                const empRows: any[] = await this.dataSource.query(
+                    `SELECT TOP 1 NAME FROM MSTEMPLOYEE WHERE EMP_NO = @0`,
+                    [Number(applicantEmp) || applicantEmp],
+                );
+                const applicantName = String(empRows?.[0]?.NAME || `Emp #${applicantEmp}`).trim();
+                const notif = {
+                    notifType: 'ADVANCE',
+                    refTranNo: String(header?.TRAN_NO || ''),
+                    routeUrl: '/pages/advance-approval',
+                    title: 'Advance Salary Request',
+                    message: `${applicantName} requested advance salary of ₹${header?.AMOUNT || 0}. Tap to review.`,
+                };
+                await this.dataSource.query(buildNotificationInsertSql({
+                    ...notif,
+                    from: applicantEmp,
+                    to: 'HR',
+                    isBroadcast: 0,
+                    sysDateTime,
+                    sysLogin: String(header?.SYSADD_LOGIN || applicantEmp || 'HRMS'),
+                }));
+
+                const cnfRows: any[] = await this.dataSource.query(
+                    `SELECT TOP 1 REF_VALUE FROM CNFCONSTANT WHERE STATUS_CODE = 0 AND CODE = 1001`,
+                );
+                const desgList = String(cnfRows?.[0]?.REF_VALUE || '')
+                    .split(',')
+                    .map(s => s.trim())
+                    .filter(Boolean);
+                if (desgList.length > 0) {
+                    const hrRows: any[] = await this.dataSource.query(
+                        `SELECT EMP_NO FROM MSTEMPLOYEE WHERE STATUS_CODE = 0 AND CAST(DESIGNATION_CODE AS VARCHAR(50)) IN (${desgList.map((_, i) => `@${i}`).join(',')})`,
+                        desgList,
+                    );
+                    const hrEmps = (hrRows || []).map(r => String(r.EMP_NO || '').trim()).filter(e => e && e !== applicantEmp);
+                    if (hrEmps.length > 0) {
+                        void this.fcm.pushToEmployees(hrEmps, {
+                            title: notif.title,
+                            body: notif.message,
+                            data: { route: notif.routeUrl, NOTIF_TYPE: 'ADVANCE', REF_TRAN_NO: notif.refTranNo },
+                        });
+                    }
+                }
+            }
+        } catch (e: any) {
+            console.error('[Advance Notification] failed:', e?.message || e);
+        }
+
+        return result;
     }
 
     async getPendingAdvances(data: any) {
@@ -1024,6 +1092,39 @@ export class MobileAppService {
         const q2 = `UPDATE MSTEMPDEDFIXED SET STATUS_CODE = ${isApprove ? 0 : 1}, SYSCHNG_LOGIN = '${userId}', SYSCHNG_DATETIME = '${sysDateTime}' WHERE EMP_NO IN (SELECT EMP_NO FROM TRNPAYLOANPOST WHERE TRAN_NO = '${tranNo}') AND PAY_HEAD IN (SELECT PAY_HEAD FROM TRNPAYLOANPOST WHERE TRAN_NO = '${tranNo}')`;
 
         await executeQueryBatch(this.dataSource, [q1, q2]);
+
+        try {
+            await this.dataSource.query(
+                `UPDATE NOTIFICATION SET STATUS_CODE = 1 WHERE NOTIF_TYPE = 'ADVANCE' AND REF_TRAN_NO = @0 AND STATUS_CODE = 0`,
+                [tranNo],
+            );
+            const advRows: any[] = await this.dataSource.query(
+                `SELECT TOP 1 EMP_NO, AMOUNT FROM TRNPAYLOANPOST WHERE TRAN_NO = @0`,
+                [tranNo],
+            );
+            const applicantEmp = String(advRows?.[0]?.EMP_NO ?? '').trim();
+            if (applicantEmp) {
+                const notif = {
+                    notifType: 'ADVANCE',
+                    refTranNo: String(tranNo),
+                    routeUrl: '/pages/advance-salary',
+                    title: `Advance Salary ${isApprove ? 'Approved' : 'Rejected'}`,
+                    message: `Your advance salary request (Ref #${tranNo}) has been ${isApprove ? 'approved' : 'rejected'}.`,
+                };
+                await this.dataSource.query(buildNotificationInsertSql({
+                    ...notif,
+                    from: userId || 'HR',
+                    to: applicantEmp,
+                    isBroadcast: 0,
+                    sysDateTime,
+                    sysLogin: userId || 'HR',
+                }));
+                void this.fcm.pushForNotification({ ...notif, to: applicantEmp });
+            }
+        } catch (e: any) {
+            console.error('[Advance Action Notification] failed:', e?.message || e);
+        }
+
         return { STATUS_CODE_: 0, MESSAGE: isApprove ? 'Advance Approved' : 'Advance Rejected' };
     }
 
@@ -1451,7 +1552,9 @@ export class MobileAppService {
                     sysDateTime,
                     sysLogin: from,
                 }));
-            } catch { }
+            } catch (e: any) {
+            console.error('[LeaveApp Notification] failed:', e?.message || e);
+        }
         }
         if (empNo) {
             const isAll = empNo.toUpperCase() === 'ALL';
@@ -1565,7 +1668,9 @@ export class MobileAppService {
                 UPDATE NOTIFICATION SET STATUS_CODE = 1
                 WHERE NOTIF_TYPE = 'BIRTHDAY' AND STATUS_CODE = 0 AND LEFT(SYSADD_DATETIME, 8) < '${ymd}'
             `);
-        } catch { }
+        } catch (e: any) {
+            console.error('[LeaveApp Notification] failed:', e?.message || e);
+        }
 
         return { success: true, count: list?.length || 0, created, birthdays: list || [] };
     }
