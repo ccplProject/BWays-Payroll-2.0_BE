@@ -37,6 +37,7 @@ import { APP_ENTITIES } from './database/entities';
 import { CompanyContextMiddleware } from './database/company-context.middleware';
 import { ReportModule } from './report/report.module';
 import { FcmModule } from './libs/Fcm/fcm.module';
+import { HrCircularModule } from './modules/Transaction/HrCircular/hr-circular.module';
 
 @Module({
   imports: [
@@ -114,6 +115,7 @@ import { FcmModule } from './libs/Fcm/fcm.module';
     ReportLinkModule,
     MobileAppModule, ReportModule,
     FcmModule,
+    HrCircularModule,
   ],
 
   controllers: [AppController],
