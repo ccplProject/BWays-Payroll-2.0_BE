@@ -76,6 +76,8 @@ export class HrCircularService implements OnModuleInit, OnModuleDestroy {
       mimeType = (file.mimetype || 'application/octet-stream').slice(0, 100);
     }
 
+    const removeFile = String(body?.REMOVE_FILE || '') === '1';
+
     if (isEdit) {
       await this.dataSource.query(
         `UPDATE TRNHRCIRCULAR
@@ -86,7 +88,7 @@ export class HrCircularService implements OnModuleInit, OnModuleDestroy {
              IS_ACTIVE = @5,
              SYSCHNG_LOGIN = @6,
              SYSCHNG_DATETIME = @7
-             ${file ? ', FILE_NAME = @8, FILE_PATH = @9, MIME_TYPE = @10' : ''}
+             ${file ? ', FILE_NAME = @8, FILE_PATH = @9, MIME_TYPE = @10' : (removeFile ? ', FILE_NAME = NULL, FILE_PATH = NULL, MIME_TYPE = NULL' : '')}
          WHERE TRAN_NO = CONVERT(BIGINT, @0)`,
         file
           ? [tranNo, title, category, description, scheduleAt, isActive, sysLogin, sysDateTime, fileName, filePath, mimeType]
@@ -146,7 +148,6 @@ export class HrCircularService implements OnModuleInit, OnModuleDestroy {
               SCHEDULE_AT, IS_SENT, IS_ACTIVE, STATUS_CODE,
               SYSADD_LOGIN, SYSADD_DATETIME
        FROM TRNHRCIRCULAR
-       WHERE STATUS_CODE = 0
        ORDER BY TRAN_NO DESC`,
     );
   }
