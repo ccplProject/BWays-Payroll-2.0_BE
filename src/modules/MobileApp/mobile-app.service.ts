@@ -1600,65 +1600,103 @@ export class MobileAppService {
         const sysDateTime = formatSysDateTime(now);
         let created = 0;
 
-        for (const emp of list || []) {
-            const empNo = String(emp.EMP_NO ?? '').trim();
-            if (!empNo) continue;
-            const name = String(emp.NAME ?? '').trim() || `Employee ${empNo}`;
+        const validEmps = (list || [])
+            .map((emp: any) => ({
+                empNo: String(emp.EMP_NO ?? '').trim(),
+                name: String(emp.NAME ?? '').trim() || `Employee ${String(emp.EMP_NO ?? '').trim()}`,
+            }))
+            .filter((e: any) => Boolean(e.empNo));
 
-            const items = [
-                {
-                    ref: `BDAY-${empNo}-${ymd}`,
-                    to: empNo,
+        // 1. Personal birthday notification for each birthday employee
+        for (const emp of validEmps) {
+            const ref = `BDAY-${emp.empNo}-${ymd}`;
+            const title = 'Happy Birthday!';
+            const message = `Dear ${emp.name}, wishing you a very Happy Birthday! Have a wonderful day and a great year ahead!`;
+            try {
+                const insertSql = buildNotificationInsertSql({
+                    notifType: 'BIRTHDAY',
+                    from: 'HRMS',
+                    to: emp.empNo,
                     isBroadcast: 0,
-                    title: 'Happy Birthday!',
-                    message: `Dear ${name}, wishing you a very Happy Birthday! Have a wonderful day and a great year ahead!`,
-                },
-                {
-                    ref: `BDAYALL-${empNo}-${ymd}`,
+                    refTranNo: ref,
+                    routeUrl: '/pages/birthday',
+                    title,
+                    message,
+                    sysDateTime,
+                    sysLogin: 'HRMS',
+                });
+                const res = await this.dataSource.query(`
+                    IF NOT EXISTS (SELECT 1 FROM NOTIFICATION WHERE NOTIF_TYPE = 'BIRTHDAY' AND REF_TRAN_NO = '${escapeSql(ref)}')
+                    BEGIN
+                        ${insertSql}
+                        SELECT 1 AS CREATED
+                    END
+                `);
+                if (Array.isArray(res) && res.some((r: any) => r?.CREATED === 1)) {
+                    created++;
+                    void this.fcm.pushForNotification({
+                        to: emp.empNo,
+                        isBroadcast: 0,
+                        excludeEmpNos: [],
+                        title,
+                        message,
+                        notifType: 'BIRTHDAY',
+                        refTranNo: ref,
+                        routeUrl: '/pages/birthday',
+                    });
+                }
+            } catch (e: any) {
+                console.error(`[Birthday] Notification ${ref} failed:`, e?.message);
+            }
+        }
+
+        // 2. Single broadcast notification for all employees:
+        //    - 1 birthday  -> show employee name
+        //    - 2+ birthdays -> show summary count and open birthday page
+        if (validEmps.length > 0) {
+            const isSingle = validEmps.length === 1;
+            const ref = isSingle ? `BDAYALL-${validEmps[0].empNo}-${ymd}` : `BDAYALL-${ymd}`;
+            const title = isSingle ? 'Birthday Today' : 'Birthdays Today';
+            const message = isSingle
+                ? `Today is ${validEmps[0].name}'s birthday. Send your wishes!`
+                : `Today is ${validEmps.length} employees' birthday. Tap to see and send your wishes!`;
+            const excludeEmpNos = isSingle ? [validEmps[0].empNo] : [];
+
+            try {
+                const insertSql = buildNotificationInsertSql({
+                    notifType: 'BIRTHDAY',
+                    from: 'HRMS',
                     to: '',
                     isBroadcast: 1,
-                    title: 'Birthday Today',
-                    message: `Today is ${name}'s birthday. Send your wishes!`,
-                },
-            ];
-
-            for (const it of items) {
-                try {
-                    const insertSql = buildNotificationInsertSql({
+                    refTranNo: ref,
+                    routeUrl: '/pages/birthday',
+                    title,
+                    message,
+                    sysDateTime,
+                    sysLogin: 'HRMS',
+                });
+                const res = await this.dataSource.query(`
+                    IF NOT EXISTS (SELECT 1 FROM NOTIFICATION WHERE NOTIF_TYPE = 'BIRTHDAY' AND REF_TRAN_NO = '${escapeSql(ref)}')
+                    BEGIN
+                        ${insertSql}
+                        SELECT 1 AS CREATED
+                    END
+                `);
+                if (Array.isArray(res) && res.some((r: any) => r?.CREATED === 1)) {
+                    created++;
+                    void this.fcm.pushForNotification({
+                        to: '',
+                        isBroadcast: 1,
+                        excludeEmpNos,
+                        title,
+                        message,
                         notifType: 'BIRTHDAY',
-                        from: 'HRMS',
-                        to: it.to,
-                        isBroadcast: it.isBroadcast,
-                        refTranNo: it.ref,
+                        refTranNo: ref,
                         routeUrl: '/pages/birthday',
-                        title: it.title,
-                        message: it.message,
-                        sysDateTime,
-                        sysLogin: 'HRMS',
                     });
-                    const res = await this.dataSource.query(`
-                        IF NOT EXISTS (SELECT 1 FROM NOTIFICATION WHERE NOTIF_TYPE = 'BIRTHDAY' AND REF_TRAN_NO = '${escapeSql(it.ref)}')
-                        BEGIN
-                            ${insertSql}
-                            SELECT 1 AS CREATED
-                        END
-                    `);
-                    if (Array.isArray(res) && res.some((r: any) => r?.CREATED === 1)) {
-                        created++;
-                        void this.fcm.pushForNotification({
-                            to: it.to,
-                            isBroadcast: it.isBroadcast,
-                            excludeEmpNos: it.isBroadcast ? [empNo] : [],
-                            title: it.title,
-                            message: it.message,
-                            notifType: 'BIRTHDAY',
-                            refTranNo: it.ref,
-                            routeUrl: '/pages/birthday',
-                        });
-                    }
-                } catch (e: any) {
-                    console.error(`[Birthday] Notification ${it.ref} failed:`, e?.message);
                 }
+            } catch (e: any) {
+                console.error(`[Birthday] Broadcast notification ${ref} failed:`, e?.message);
             }
         }
 
