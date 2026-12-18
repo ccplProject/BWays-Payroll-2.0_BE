@@ -133,3 +133,10 @@ VALUES
 
 --**********************************
 
+INSERT INTO USRMENUS 
+(COMPANY_ID, MODULE_NO, PARENT, MENU_KEY, MENU_CAPTION, MENU_SEGMENT, MENU_OPTION_TYPE, MENU_NAV_PAGE, MENU_DOC_NO, MENU_OPT_PAGE, MENU_PRINT_PAGE, MENU_VIEW_PAGE, MENU_DOC_PAGE, PICTURE_FILE, SHORTCUT_KEY, IS_VISIBLE, IS_ENABLED_TO_ALL, SORT_ORDER, SYS_DATE, USER_NAME, DEFALUT_MENU_CAPTION, CLASS_NAME, IS_MENU_SOURCE, NG_MENU_NAV_PAGE, NG_MENU_OPT_PAGE, NG_MENU_VIEW_PAGE) 
+VALUES 
+(10, 99, 0, 990500000, 'HR Circular', 'BWAYSSTD', 11, 'Transaction/pay-hr-circular-list', 11512, 'Transaction/pay-hr-circular', NULL, 'Transaction/pay-hr-circular', 'Transaction/pay-hr-circular', NULL, NULL, 0, 0, 0, '2026121510:55:27', 'BWAYS', 'HR Circular', 'PayHrCircularComponent,pages/Transaction/pay-hr-circular/pay-hr-circular', 1, 'Transaction/pay-hr-circular-list', 'Transaction/pay-hr-circular', 'Transaction/pay-hr-circular');
+
+
+INSERT INTO USRMSTMODULES (COMPANY_ID, MODULE_NO, MODULE_PAGE, MODULE_NAME, STATUS_CODE, SYS_DATE, USER_NAME) VALUES (10, 95, 'Dashboard/DBReminderInfo.Aspx', 'Approval', 0, '2026121811:24:34', 'sa');
