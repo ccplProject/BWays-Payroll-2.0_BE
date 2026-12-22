@@ -108,14 +108,37 @@ export class ReportLinkService {
                 where: { REPORT_CODE: reportCode, CODE: code },
             });
 
+            const uniqueCodes = Array.from(new Set((dto.DESIGNATION_CODES || []).map(Number))).filter(
+                (n) => !Number.isNaN(n) && n > 0,
+            );
+
+            if (reportCode === 450001 && uniqueCodes.length > 0) {
+                const placeholders = uniqueCodes.map((_, idx) => `@${idx + 2}`).join(', ');
+                const conflicts = await queryRunner.manager.query(
+                    `SELECT D.AC_CODE, ISNULL(H.NAME, CAST(D.CODE AS VARCHAR)) AS LEVEL_NAME
+                     FROM CNFREPORTD D
+                     LEFT JOIN CNFREPORTH H
+                        ON D.REPORT_CODE = H.REPORT_CODE AND D.CODE = H.CODE
+                     WHERE D.REPORT_CODE = @0
+                       AND D.CODE <> @1
+                       AND D.STATUS_CODE = 0
+                       AND D.AC_CODE IN (${placeholders})`,
+                    [reportCode, code, ...uniqueCodes],
+                );
+                if (conflicts?.length > 0) {
+                    const details = conflicts
+                        .map((c: any) => `${c.AC_CODE} (${c.LEVEL_NAME})`)
+                        .join(', ');
+                    throw new BadRequestException(
+                        `Designation(s) already assigned to another level: ${details}. A designation can only be assigned to one level.`,
+                    );
+                }
+            }
+
             await queryRunner.manager.delete(CNFREPORTD, {
                 REPORT_CODE: reportCode,
                 CODE: code,
             });
-
-            const uniqueCodes = Array.from(new Set((dto.DESIGNATION_CODES || []).map(Number))).filter(
-                (n) => !Number.isNaN(n) && n > 0,
-            );
 
             if (uniqueCodes.length > 0) {
                 const rows = uniqueCodes.map((desigCode) =>
