@@ -6,7 +6,7 @@ module.exports = {
                 "USER_DB_PORT": 1433,
                 "USER_DB_USER": "sa",
                 "USER_DB_PASSWORD": "123456",
-                "USER_DB": "PARIKHM_20268"
+                "USER_DB": "BWAYSHRMS"
             }
             //  "DATABASE": {
             //     "USER_DB_SERVER": "192.168.1.207",

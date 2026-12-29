@@ -11,7 +11,7 @@ export class CustomDbLogger implements TypeOrmLogger {
     constructor(
         private connectionInfo: string,
         private siteConfigKey: string
-    ) {}
+    ) { }
 
     logQuery(query: string, parameters?: any[], queryRunner?: QueryRunner) {
         console.log(`\x1b[36m[Site: ${this.siteConfigKey}] [DB: ${this.connectionInfo}]\x1b[0m query: ${query}`);
@@ -32,11 +32,11 @@ export class CustomDbLogger implements TypeOrmLogger {
         console.warn(`\x1b[33m[Site: ${this.siteConfigKey}] [DB: ${this.connectionInfo}] Slow Query (${time}ms): ${query}\x1b[0m`);
     }
 
-    logSchemaBuild(message: string, queryRunner?: QueryRunner) {}
+    logSchemaBuild(message: string, queryRunner?: QueryRunner) { }
 
-    logMigration(message: string, queryRunner?: QueryRunner) {}
+    logMigration(message: string, queryRunner?: QueryRunner) { }
 
-    log(level: 'log' | 'info' | 'warn', message: any, queryRunner?: QueryRunner) {}
+    log(level: 'log' | 'info' | 'warn', message: any, queryRunner?: QueryRunner) { }
 }
 
 // Caches for dynamic DataSource connections
@@ -113,6 +113,7 @@ export const getUserDataSource = async (uniqueKey: string | null): Promise<DataS
         username: userConfig.username,
         password: userConfig.password,
         database: userConfig.database,
+        entities: APP_ENTITIES,
         synchronize: false,
         options: {
             encrypt: false,
@@ -147,7 +148,14 @@ export const getCompanyDataSource = async (
 
     try {
         const userDS = await getUserDataSource(companyUnique);
-        
+
+        // Single-DB deployments (like BWAYSHRMS) use CNFCOMPANY instead of CNFCOMPANYLIST
+        const tableCheck = await userDS.query(`SELECT OBJECT_ID('CNFCOMPANYLIST', 'U') AS OBJ_ID`);
+        if (!tableCheck || !tableCheck[0]?.OBJ_ID) {
+            companyDataSourceCache.set(cacheKey, userDS);
+            return userDS;
+        }
+
         // CNFCOMPANYLIST contains the target company DB info
         const result = await userDS.query(
             `SELECT ERP_DATABASE, IP_ADDRESS, DBUSER_ID, DBUSER_PASSWORD FROM CNFCOMPANYLIST WHERE COMPANY_ID = @0`,
@@ -265,4 +273,45 @@ export const createDataSourceProxy = (defaultDS: DataSource, isUserConnection: b
             return value;
         }
     }) as any;
+};
+
+export const getPool = async (
+    companyUnique: string | null = getCompanyUnique(),
+    companyId: string | number | null = getCompanyId(),
+): Promise<any> => {
+    const ds = await getCompanyDataSource(companyUnique, companyId);
+    const opts = (ds?.options || {}) as any;
+    const driverMaster = (ds?.driver as any)?.master;
+
+    return {
+        dataSource: ds,
+        pool: driverMaster?.pool || driverMaster,
+        config: {
+            server: opts.host ?? opts.server,
+            port: opts.port,
+            user: opts.username ?? opts.user,
+            password: opts.password,
+            database: opts.database,
+        },
+    };
+};
+
+export const getUserPool = async (
+    companyUnique: string | null = getCompanyUnique(),
+): Promise<any> => {
+    const ds = await getUserDataSource(companyUnique);
+    const opts = (ds?.options || {}) as any;
+    const driverMaster = (ds?.driver as any)?.master;
+
+    return {
+        dataSource: ds,
+        pool: driverMaster?.pool || driverMaster,
+        config: {
+            server: opts.host ?? opts.server,
+            port: opts.port,
+            user: opts.username ?? opts.user,
+            password: opts.password,
+            database: opts.database,
+        },
+    };
 };
