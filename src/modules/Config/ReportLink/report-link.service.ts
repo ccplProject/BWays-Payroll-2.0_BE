@@ -115,8 +115,12 @@ export class ReportLinkService {
             if (reportCode === 450001 && uniqueCodes.length > 0) {
                 const placeholders = uniqueCodes.map((_, idx) => `@${idx + 2}`).join(', ');
                 const conflicts = await queryRunner.manager.query(
-                    `SELECT D.AC_CODE, ISNULL(H.NAME, CAST(D.CODE AS VARCHAR)) AS LEVEL_NAME
+                    `SELECT D.AC_CODE,
+                            ISNULL(M.NAME, CAST(D.AC_CODE AS VARCHAR)) AS DESIG_NAME,
+                            ISNULL(H.NAME, CAST(D.CODE AS VARCHAR)) AS LEVEL_NAME
                      FROM CNFREPORTD D
+                     LEFT JOIN MSTEMPDESIGNATION M
+                        ON D.AC_CODE = M.CODE
                      LEFT JOIN CNFREPORTH H
                         ON D.REPORT_CODE = H.REPORT_CODE AND D.CODE = H.CODE
                      WHERE D.REPORT_CODE = @0
@@ -127,7 +131,7 @@ export class ReportLinkService {
                 );
                 if (conflicts?.length > 0) {
                     const details = conflicts
-                        .map((c: any) => `${c.AC_CODE} (${c.LEVEL_NAME})`)
+                        .map((c: any) => `${c.DESIG_NAME} (${c.LEVEL_NAME})`)
                         .join(', ');
                     throw new BadRequestException(
                         `Designation(s) already assigned to another level: ${details}. A designation can only be assigned to one level.`,

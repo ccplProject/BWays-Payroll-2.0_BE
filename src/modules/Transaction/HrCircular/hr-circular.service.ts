@@ -78,6 +78,9 @@ export class HrCircularService implements OnModuleInit, OnModuleDestroy {
 
     const removeFile = String(body?.REMOVE_FILE || '') === '1';
 
+    const repeatCount = scheduleAt ? Math.max(1, Number(body?.REPEAT_COUNT) || 1) : 1;
+    const intervalMinutes = scheduleAt && repeatCount > 1 ? Math.max(0, Number(body?.INTERVAL_MINUTES) || 0) : 0;
+
     if (isEdit) {
       await this.dataSource.query(
         `UPDATE TRNHRCIRCULAR
@@ -87,20 +90,22 @@ export class HrCircularService implements OnModuleInit, OnModuleDestroy {
              SCHEDULE_AT = @4,
              IS_ACTIVE = @5,
              SYSCHNG_LOGIN = @6,
-             SYSCHNG_DATETIME = @7
-             ${file ? ', FILE_NAME = @8, FILE_PATH = @9, MIME_TYPE = @10' : (removeFile ? ', FILE_NAME = NULL, FILE_PATH = NULL, MIME_TYPE = NULL' : '')}
+             SYSCHNG_DATETIME = @7,
+             REPEAT_COUNT = @8,
+             INTERVAL_MINUTES = @9
+             ${file ? ', FILE_NAME = @10, FILE_PATH = @11, MIME_TYPE = @12' : (removeFile ? ', FILE_NAME = NULL, FILE_PATH = NULL, MIME_TYPE = NULL' : '')}
          WHERE TRAN_NO = CONVERT(BIGINT, @0)`,
         file
-          ? [tranNo, title, category, description, scheduleAt, isActive, sysLogin, sysDateTime, fileName, filePath, mimeType]
-          : [tranNo, title, category, description, scheduleAt, isActive, sysLogin, sysDateTime],
+          ? [tranNo, title, category, description, scheduleAt, isActive, sysLogin, sysDateTime, repeatCount, intervalMinutes, fileName, filePath, mimeType]
+          : [tranNo, title, category, description, scheduleAt, isActive, sysLogin, sysDateTime, repeatCount, intervalMinutes],
       );
     } else {
       await this.dataSource.query(
         `INSERT INTO TRNHRCIRCULAR
-          (TRAN_NO, TITLE, CATEGORY, DESCRIPTION, FILE_NAME, FILE_PATH, MIME_TYPE, SCHEDULE_AT, IS_SENT, IS_ACTIVE, STATUS_CODE, SYSADD_LOGIN, SYSADD_DATETIME)
+          (TRAN_NO, TITLE, CATEGORY, DESCRIPTION, FILE_NAME, FILE_PATH, MIME_TYPE, SCHEDULE_AT, IS_SENT, IS_ACTIVE, STATUS_CODE, SYSADD_LOGIN, SYSADD_DATETIME, REPEAT_COUNT, INTERVAL_MINUTES, SENT_COUNT)
          VALUES
-          (CONVERT(BIGINT, @0), @1, @2, @3, @4, @5, @6, @7, 0, @8, 0, @9, @10)`,
-        [tranNo, title, category, description, fileName, filePath, mimeType, scheduleAt, isActive, sysLogin, sysDateTime],
+          (CONVERT(BIGINT, @0), @1, @2, @3, @4, @5, @6, @7, 0, @8, 0, @9, @10, @11, @12, 0)`,
+        [tranNo, title, category, description, fileName, filePath, mimeType, scheduleAt, isActive, sysLogin, sysDateTime, repeatCount, intervalMinutes],
       );
     }
 
@@ -191,7 +196,15 @@ export class HrCircularService implements OnModuleInit, OnModuleDestroy {
            AND IS_ACTIVE = 1
            AND IS_SENT = 0
            AND SCHEDULE_AT IS NOT NULL
-           AND SCHEDULE_AT <= GETDATE()`,
+           AND SCHEDULE_AT <= GETDATE()
+           AND (
+             ISNULL(SENT_COUNT, 0) = 0
+             OR (
+               ISNULL(SENT_COUNT, 0) < ISNULL(REPEAT_COUNT, 1)
+               AND LAST_SENT_AT IS NOT NULL
+               AND DATEDIFF(MINUTE, LAST_SENT_AT, GETDATE()) >= ISNULL(INTERVAL_MINUTES, 0)
+             )
+           )`,
       );
       for (const item of due || []) {
         await this.sendCircularNotification(item.TRAN_NO, item.TITLE, item.CATEGORY, item.SYSADD_LOGIN || 'HR');
@@ -228,7 +241,14 @@ export class HrCircularService implements OnModuleInit, OnModuleDestroy {
         data: { route: notif.routeUrl, NOTIF_TYPE: 'CIRCULAR', REF_TRAN_NO: String(tranNo) },
       });
       await this.dataSource.query(
-        `UPDATE TRNHRCIRCULAR SET IS_SENT = 1 WHERE TRAN_NO = CONVERT(BIGINT, @0)`,
+        `UPDATE TRNHRCIRCULAR
+         SET SENT_COUNT = ISNULL(SENT_COUNT, 0) + 1,
+             LAST_SENT_AT = GETDATE(),
+             IS_SENT = CASE
+               WHEN ISNULL(SENT_COUNT, 0) + 1 >= ISNULL(REPEAT_COUNT, 1) THEN 1
+               ELSE 0
+             END
+         WHERE TRAN_NO = CONVERT(BIGINT, @0)`,
         [tranNo],
       );
     } catch (e: any) {
