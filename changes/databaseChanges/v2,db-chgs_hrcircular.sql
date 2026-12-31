@@ -48,7 +48,14 @@ INSERT INTO USRMENUS
  VALUES 
  (10, 95, 0, 950400000, 'Advance Given', 'BWAYSSTD', 11, 'Transactions/PayApprovalList.Aspx', 10712, 'PayTranAdvanceGiven.Aspx', NULL, 'PayTranAdvanceGiven.Aspx', 'PayTranAdvanceGiven.Aspx', NULL, NULL, 0, 0, 0, '2026121010:58:26', 'BWAYS', NULL, NULL, 0, NULL, NULL, NULL);
 
+
+
+INSERT INTO USRMENUS (COMPANY_ID, MODULE_NO, PARENT, MENU_KEY, MENU_CAPTION, MENU_SEGMENT, MENU_OPTION_TYPE, MENU_NAV_PAGE, MENU_DOC_NO, MENU_OPT_PAGE, MENU_PRINT_PAGE, MENU_VIEW_PAGE, MENU_DOC_PAGE, PICTURE_FILE, SHORTCUT_KEY, IS_VISIBLE, IS_ENABLED_TO_ALL, SORT_ORDER, SYS_DATE, USER_NAME, DEFALUT_MENU_CAPTION, CLASS_NAME, IS_MENU_SOURCE, NG_MENU_NAV_PAGE, NG_MENU_OPT_PAGE, NG_MENU_VIEW_PAGE) VALUES (10, 101, 1010400000, 1010404000, 'HR Circular', NULL, 11, '/pages/hr-circular', 10018, NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, 0, NULL, NULL, 'HR Circular', NULL, 1, '/pages/hr-circular', 11, NULL);
+
+
 select * from MENUS where MODULE_NO=95
+
+
 select * from MODULES
 
 --*********************************************************************************************

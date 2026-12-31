@@ -1409,8 +1409,23 @@ export class MobileAppService {
             }
         }
 
+        const myListMap = new Map<string, any>();
+        for (const row of myList || []) {
+            const key = String(row.REQ_NO);
+            if (!myListMap.has(key)) {
+                myListMap.set(key, {
+                    ...row,
+                    ITEM_COUNT: 1,
+                    FIRST_MATERIAL: row.MATERIAL_NAME || '',
+                });
+            } else {
+                const existing = myListMap.get(key);
+                existing.ITEM_COUNT += 1;
+            }
+        }
+
         return {
-            myList: myList || [],
+            myList: Array.from(myListMap.values()),
             approvalLevels: levels,
             approvalList,
         };
